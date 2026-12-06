@@ -11,42 +11,48 @@ type t = { puzzle : int option array array; solution : int array array }
     9-by-9 Sudoku grid: every row, column, and 3-by-3 box has no duplicates
     and contains values in the range 1 through 9. *)
 let rep_ok (sudoku : t) : bool =
-  let check_row row =
-    let seen = Array.make 10 false in
-    Array.for_all (fun num ->
-      if num >= 1 && num <= 9 then
-        if seen.(num) then false else (seen.(num) <- true; true)
-      else false
-    ) row
+  let valid_solution_shape =
+    Array.length sudoku.solution = 9
+    && Array.for_all (fun row -> Array.length row = 9) sudoku.solution
   in
-  let check_col col =
-    let seen = Array.make 10 false in
-    Array.for_all (fun row ->
-      let num = row.(col) 
-    in 
-    if num >= 1 && num <= 9 then
-          if seen.(num) then false else (seen.(num) <- true; true)
-    else false) sudoku.solution
+  let valid_puzzle_shape =
+    Array.length sudoku.puzzle = 9
+    && Array.for_all (fun row -> Array.length row = 9) sudoku.puzzle
   in
-  let check_subgrid start_row start_col =
-    let seen = Array.make 10 false in
-    for i = start_row to start_row + 2 do
-      for j = start_col to start_col + 2 do
-        match sudoku.solution.(i).(j) with
-        | num when num >= 1 && num <= 9 ->
-            if seen.(num) then () else (seen.(num) <- true)
-        | _ -> ()
-      done
-    done;
-    Array.for_all (fun x -> x || x = false) seen
-  in
-  let rows_valid = Array.for_all check_row sudoku.solution in
-  let cols_valid = Array.for_all check_col (Array.init 9 (fun i -> i)) in
-  let subgrids_valid =
-    List.for_all (fun (r, c) -> check_subgrid r c)
-      [(0,0); (0,3); (0,6); (3,0); (3,3); (3,6); (6,0); (6,3); (6,6)]
-  in
-  rows_valid && cols_valid && subgrids_valid
+  if not (valid_solution_shape && valid_puzzle_shape) then false
+  else
+    let valid_group nums =
+      let seen = Array.make 10 false in
+      Array.for_all (fun num ->
+        num >= 1 && num <= 9
+        && (if seen.(num) then false else (seen.(num) <- true; true))
+      ) nums
+    in
+    let rows_valid = Array.for_all valid_group sudoku.solution in
+    let cols_valid =
+      Array.for_all (fun col ->
+        valid_group (Array.init 9 (fun row -> sudoku.solution.(row).(col)))
+      ) (Array.init 9 Fun.id)
+    in
+    let subgrids_valid =
+      List.for_all (fun (start_row, start_col) ->
+        valid_group
+          (Array.init 9 (fun i ->
+             sudoku.solution.(start_row + (i / 3)).(start_col + (i mod 3))))
+      ) [(0,0); (0,3); (0,6); (3,0); (3,3); (3,6); (6,0); (6,3); (6,6)]
+    in
+    let clues_valid =
+      Array.for_all (fun row ->
+        Array.for_all (fun col ->
+          let clue = sudoku.puzzle.(row).(col) in
+          let solution = sudoku.solution.(row).(col) in
+          match clue with
+          | None -> true
+          | Some num -> num >= 1 && num <= 9 && num = solution
+        ) (Array.init 9 Fun.id)
+      ) (Array.init 9 Fun.id)
+    in
+    rows_valid && cols_valid && subgrids_valid && clues_valid
 
 (** [randomize lst] returns the elements of [lst] in a randomly shuffled
     order. *)
@@ -149,3 +155,5 @@ let set num row col (gen_solution : t) =
   gen_solution.puzzle.(row).(col) <- Some num;
   gen_solution
 
+let is_solved (gen_solution : t) =
+  Array.for_all (Array.for_all (fun cell -> cell <> None)) gen_solution.puzzle

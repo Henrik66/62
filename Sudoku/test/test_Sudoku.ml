@@ -95,6 +95,21 @@ let test_check_rejects_wrong _ =
       (* A rejected move must not change the puzzle, so the cell stays None *)
       assert_equal None (List.nth (List.nth (get_puzzle s) i) j)
 
+(* ---------- Test 5: representation invariant ---------- *)
+
+let test_rep_ok _ =
+  for _ = 1 to 10 do
+    let s = generate () in
+    assert_bool "generated puzzle failed rep_ok" (rep_ok s)
+  done;
+  let s = generate () in
+  match first_empty s with
+  | None -> ()
+  | Some (i, j) ->
+      let v = List.nth (List.nth (get_solution s) i) j in
+      ignore (set ((v mod 9) + 1) i j s);
+      assert_bool "clue differing from solution passed rep_ok" (not (rep_ok s))
+
 (* ---------- Suite: lists the tests and runs them ---------- *)
 
 let suite =
@@ -104,6 +119,7 @@ let suite =
          "puzzle matches solution" >:: test_puzzle_matches_solution;
          "check accepts correct digit" >:: test_check_accepts_correct;
          "check rejects wrong digit" >:: test_check_rejects_wrong;
+         "representation invariant" >:: test_rep_ok;
        ]
 
 let () = run_test_tt_main suite
