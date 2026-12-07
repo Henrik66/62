@@ -39,6 +39,14 @@ let tests =
       done );
     ( "cursor starts top-left" >:: fun _ ->
       assert_equal (0, 0) (Game.cursor (Game.create sudoku)) );
+    ( "elapsed seconds advance across game updates" >:: fun _ ->
+      let g = Game.create sudoku in
+      let before = Game.elapsed_seconds g in
+      Unix.sleepf 0.02;
+      let updated = Game.select g 2 3 in
+      let after = Game.elapsed_seconds updated in
+      assert_bool "timer starts at zero or later" (before >= 0.);
+      assert_bool "timer keeps running after an update" (after > before) );
     ( "move stops at edges" >:: fun _ ->
       let g = Game.create sudoku in
       assert_equal (0, 0) (Game.cursor (Game.move g (-1) (-1)));

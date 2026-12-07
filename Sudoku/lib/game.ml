@@ -19,6 +19,7 @@ type t = {
   entries : int option array array;
   cursor : int * int;
   hints : int;
+  started_at : float;
 }
 
 let clamp i = max 0 (min 8 i)
@@ -28,7 +29,14 @@ let create sudoku =
     Puzzles.get_puzzle sudoku
     |> List.map Array.of_list |> Array.of_list
   in
-  { sudoku; givens; entries = Array.make_matrix 9 9 None; cursor = (0, 0); hints = 0 }
+  {
+    sudoku;
+    givens;
+    entries = Array.make_matrix 9 9 None;
+    cursor = (0, 0);
+    hints = 0;
+    started_at = Unix.gettimeofday ();
+  }
 
 let cell g row col =
   match (g.givens.(row).(col), g.entries.(row).(col)) with
@@ -73,6 +81,7 @@ let is_complete g =
   count g (function Given _ | Correct _ -> true | _ -> false) = 81
 
 let hints_used g = g.hints
+let elapsed_seconds g = Unix.gettimeofday () -. g.started_at
 
 (** [known_board g] is the grid of givens and correct entries in [g], with
     every other cell empty. *)

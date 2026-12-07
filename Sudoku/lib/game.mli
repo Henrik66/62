@@ -59,3 +59,7 @@ val hint : t -> t * string
 
 (** [hints_used g] is the number of hints used to reach [g]. *)
 val hints_used : t -> int
+
+(** [elapsed_seconds g] is the elapsed wall-clock time in seconds since
+    [g] was created. *)
+val elapsed_seconds : t -> float
