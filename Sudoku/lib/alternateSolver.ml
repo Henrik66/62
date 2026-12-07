@@ -30,10 +30,10 @@ let classify_score score =
   else if score <= 250 then Hard
   else Expert
 
-(* Candidate digits 1 through 9 are stored in the low nine bits of an int. *)
+(* Candidate digits 1 through n are stored in the low n bits of an int. *)
 module BitSet = struct
   let empty = 0
-  let full = 0b111111111
+  let full n = (1 lsl n) - 1
   let singleton digit = 1 lsl (digit - 1)
   let remove digit set = set land lnot (singleton digit)
   let mem digit set = set land singleton digit <> 0
@@ -56,51 +56,71 @@ end
 
 (* Mutable working copy of a puzzle and the remaining candidates per cell. *)
 type state = {
+  n : int;
   values : int option array array;
   candidates : int array array;
 }
 
+(* Boards are n-by-n with boxes of shape [Solver.box_dims n]: 4x4, 6x6,
+   and 9x9 in this game. Bigger boards would not fit the hint wording. *)
 let board_shape_is_valid (puzzle : Solver.puzzle) =
-  Array.length puzzle = 9
-  && Array.for_all (fun row -> Array.length row = 9) puzzle
+  Solver.valid_shape puzzle && Array.length puzzle <= 9
+
+(** [box_origin n row col] is the top-left cell of the box holding
+    ([row], [col]) on an n-by-n board. *)
+let box_origin n row col =
+  let h, w = Solver.box_dims n in
+  (row / h * h, col / w * w)
 
 let initial_candidates values =
-  Array.init 9 (fun row ->
-      Array.init 9 (fun col ->
+  let n = Array.length values in
+  let h, w = Solver.box_dims n in
+  Array.init n (fun row ->
+      Array.init n (fun col ->
           match values.(row).(col) with
           | Some _ -> BitSet.empty
           | None ->
-              let mask = ref BitSet.full in
+              let mask = ref (BitSet.full n) in
               let remove_if_filled = function
-                | Some digit when digit >= 1 && digit <= 9 ->
+                | Some digit when digit >= 1 && digit <= n ->
                     mask := BitSet.remove digit !mask
                 | _ -> ()
               in
-              for index = 0 to 8 do
+              for index = 0 to n - 1 do
                 remove_if_filled values.(row).(index);
                 remove_if_filled values.(index).(col)
               done;
-              let box_row = row / 3 * 3 and box_col = col / 3 * 3 in
-              for r = box_row to box_row + 2 do
-                for c = box_col to box_col + 2 do
+              let box_row, box_col = box_origin n row col in
+              for r = box_row to box_row + h - 1 do
+                for c = box_col to box_col + w - 1 do
                   remove_if_filled values.(r).(c)
                 done
               done;
               !mask))
 
-let row_units =
-  List.init 9 (fun row -> List.init 9 (fun col -> (row, col)))
+(* A "unit" is a list of the cells in one row, one column, or one box: a
+   group that must hold every digit exactly once. These functions build
+   the units of an n-by-n board. *)
 
-let column_units =
-  List.init 9 (fun col -> List.init 9 (fun row -> (row, col)))
+(** [row_units n] is the n rows of an n-by-n board, top to bottom. *)
+let row_units n =
+  List.init n (fun row -> List.init n (fun col -> (row, col)))
 
-let box_units =
-  List.init 9 (fun box ->
-      let box_row = box / 3 * 3 and box_col = box mod 3 * 3 in
-      List.init 9 (fun index ->
-          (box_row + index / 3, box_col + index mod 3)))
+(** [column_units n] is the n columns, left to right. *)
+let column_units n =
+  List.init n (fun col -> List.init n (fun row -> (row, col)))
 
-let units = row_units @ column_units @ box_units
+(** [box_units n] is the n boxes, numbered left to right, then top to
+    bottom. Box shape comes from [Solver.box_dims n]. *)
+let box_units n =
+  let h, w = Solver.box_dims n in
+  List.init n (fun box ->
+      let box_row = box / (n / w) * h and box_col = box mod (n / w) * w in
+      List.init n (fun index ->
+          (box_row + index / w, box_col + index mod w)))
+
+(** [units n] is every row, then every column, then every box. *)
+let units n = row_units n @ column_units n @ box_units n
 
 let eliminate_candidate state row col digit =
   if state.values.(row).(col) <> None
@@ -119,13 +139,15 @@ let place_digit state row col digit =
   else begin
     state.values.(row).(col) <- Some digit;
     state.candidates.(row).(col) <- BitSet.empty;
-    for index = 0 to 8 do
+    let n = state.n in
+    let h, w = Solver.box_dims n in
+    for index = 0 to n - 1 do
       ignore (eliminate_candidate state row index digit);
       ignore (eliminate_candidate state index col digit)
     done;
-    let box_row = row / 3 * 3 and box_col = col / 3 * 3 in
-    for r = box_row to box_row + 2 do
-      for c = box_col to box_col + 2 do
+    let box_row, box_col = box_origin n row col in
+    for r = box_row to box_row + h - 1 do
+      for c = box_col to box_col + w - 1 do
         ignore (eliminate_candidate state r c digit)
       done
     done;
@@ -136,8 +158,8 @@ let place_digit state row col digit =
    the grading loop then restarts at the easiest rule. *)
 let apply_one_naked_single state =
   let deduction = ref None in
-  for row = 0 to 8 do
-    for col = 0 to 8 do
+  for row = 0 to state.n - 1 do
+    for col = 0 to state.n - 1 do
       if !deduction = None
          && state.values.(row).(col) = None
          && BitSet.count state.candidates.(row).(col) = 1
@@ -155,7 +177,7 @@ let apply_one_hidden_single state =
   let deduction = ref None in
   List.iter
     (fun unit ->
-      for digit = 1 to 9 do
+      for digit = 1 to state.n do
         if !deduction = None then begin
           let possible_cells =
             List.filter
@@ -169,7 +191,7 @@ let apply_one_hidden_single state =
           | _ -> ()
         end
       done)
-    units;
+    (units state.n);
   match !deduction with
   | None -> false
   | Some (row, col, digit) -> place_digit state row col digit
@@ -178,7 +200,7 @@ let apply_one_pointing_pair state =
   let changed = ref false in
   List.iteri
     (fun box_index box ->
-      for digit = 1 to 9 do
+      for digit = 1 to state.n do
         if not !changed then begin
           let possible_cells =
             List.filter
@@ -189,24 +211,25 @@ let apply_one_pointing_pair state =
           in
           match possible_cells with
           | [ (row1, col1); (row2, col2) ] ->
-              let box_row = box_index / 3 * 3
-              and box_col = box_index mod 3 * 3 in
+              let h, w = Solver.box_dims state.n in
+              let box_row = box_index / (state.n / w) * h
+              and box_col = box_index mod (state.n / w) * w in
               if row1 = row2 then
-                for col = 0 to 8 do
-                  if col < box_col || col >= box_col + 3 then
+                for col = 0 to state.n - 1 do
+                  if col < box_col || col >= box_col + w then
                     changed :=
                       eliminate_candidate state row1 col digit || !changed
                 done
               else if col1 = col2 then
-                for row = 0 to 8 do
-                  if row < box_row || row >= box_row + 3 then
+                for row = 0 to state.n - 1 do
+                  if row < box_row || row >= box_row + h then
                     changed :=
                       eliminate_candidate state row col1 digit || !changed
                 done
           | _ -> ()
         end
       done)
-    box_units;
+    (box_units state.n);
   !changed
 
 let apply_one_naked_pair state =
@@ -238,7 +261,7 @@ let apply_one_naked_pair state =
                        && (row, col) <> first
                        && (row, col) <> second
                     then
-                      for digit = 1 to 9 do
+                      for digit = 1 to state.n do
                         if BitSet.mem digit pair_mask then
                           changed :=
                             eliminate_candidate state row col digit || !changed
@@ -247,14 +270,14 @@ let apply_one_naked_pair state =
             | _ -> ()
           end)
         two_candidate_cells)
-    units;
+    (units state.n);
   !changed
 
 let has_contradiction state =
   let empty_cell_has_no_candidates =
     let found = ref false in
-    for row = 0 to 8 do
-      for col = 0 to 8 do
+    for row = 0 to state.n - 1 do
+      for col = 0 to state.n - 1 do
         if state.values.(row).(col) = None
            && state.candidates.(row).(col) = BitSet.empty
         then found := true
@@ -279,8 +302,8 @@ let has_contradiction state =
                       state.values.(row).(col) = None
                       && BitSet.mem digit state.candidates.(row).(col))
                     unit))
-          (List.init 9 (fun index -> index + 1)))
-      units
+          (List.init state.n (fun index -> index + 1)))
+      (units state.n)
   in
   empty_cell_has_no_candidates || unit_has_unplaceable_digit
 
@@ -308,7 +331,9 @@ let grade_puzzle (puzzle : Solver.puzzle) =
   then invalid_report.difficulty
   else
     let values = Array.map Array.copy puzzle in
-    let state = { values; candidates = initial_candidates values } in
+    let state =
+      { n = Array.length values; values; candidates = initial_candidates values }
+    in
     let rules =
       [
         (NakedSingle, apply_one_naked_single);
@@ -352,9 +377,9 @@ let grade_puzzle (puzzle : Solver.puzzle) =
 
 type step = { row : int; col : int; digit : int; reason : string }
 
-(* [units] lists the 9 rows, then the 9 columns, then the 9 boxes. *)
-let unit_name index =
-  if index < 9 then "row" else if index < 18 then "column" else "box"
+(* [units n] lists the n rows, then the n columns, then the n boxes. *)
+let unit_name n index =
+  if index < n then "row" else if index < 2 * n then "column" else "box"
 
 let naked_single puzzle candidates =
   List.find_map
@@ -375,7 +400,7 @@ let naked_single puzzle candidates =
                     digit;
               }
         | None -> None)
-    (List.concat row_units)
+    (List.concat (row_units (Array.length puzzle)))
 
 let hidden_single puzzle candidates =
   List.find_map
@@ -397,11 +422,11 @@ let hidden_single puzzle candidates =
                   digit;
                   reason =
                     Printf.sprintf "This is the only cell in its %s where %d can go."
-                      (unit_name index) digit;
+                      (unit_name (Array.length puzzle) index) digit;
                 }
           | _ -> None)
-        (List.init 9 (fun i -> i + 1)))
-    (List.mapi (fun i unit -> (i, unit)) units)
+        (List.init (Array.length puzzle) (fun i -> i + 1)))
+    (List.mapi (fun i unit -> (i, unit)) (units (Array.length puzzle)))
 
 let next_step (puzzle : Solver.puzzle) =
   if not (board_shape_is_valid puzzle) then None

@@ -4,8 +4,15 @@
 
 open Lwt.Syntax
 
+(** [render_grid grid] prints an n-by-n grid with a border around each
+    box. Box shape comes from [Sudoku.Solver.box_dims]. *)
 let render_grid grid =
-  let print_separator () = Printf.printf "+---------+---------+---------+\n" in
+  let n = List.length grid in
+  let h, w = Sudoku.Solver.box_dims n in
+  let separator =
+    "+" ^ String.concat "" (List.init (n / w) (fun _ -> String.make (3 * w) '-' ^ "+"))
+  in
+  let print_separator () = print_endline separator in
   print_separator ();
   List.iteri
     (fun row_index row ->
@@ -15,10 +22,10 @@ let render_grid grid =
           (match cell with
           | None -> Printf.printf " . "
           | Some n -> Printf.printf " %d " n);
-          if col_index mod 3 = 2 then Printf.printf "|")
+          if col_index mod w = w - 1 then Printf.printf "|")
         row;
       Printf.printf "\n";
-      if row_index mod 3 = 2 then print_separator ())
+      if row_index mod h = h - 1 then print_separator ())
     grid;
   flush stdout
 
@@ -39,7 +46,11 @@ let apply_move sudoku input =
         let row = int_of_string r in
         let col = int_of_string c in
         let value = int_of_string v in
-        if Sudoku.Puzzles.validate value row col sudoku then
+        let n = Sudoku.Puzzles.size sudoku in
+        if row < 0 || row >= n || col < 0 || col >= n then (
+          Printf.printf "Row and column must be 0 to %d.\n" (n - 1);
+          sudoku)
+        else if Sudoku.Puzzles.validate value row col sudoku then
           (Printf.printf "you went row %d, col %d, val %d\n" row col value;
           Sudoku.Puzzles.set value row col sudoku)
         else (

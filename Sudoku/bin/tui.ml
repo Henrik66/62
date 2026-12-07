@@ -5,29 +5,44 @@
 
 open Lwt.Syntax
 module Game = Sudoku.Game
+module Puzzles = Sudoku.Puzzles
 
 (* Screen layout. The grid's top-left corner is at ([top], [left]). Each
    cell is 3 characters wide (" 5 ") and one line tall, with a border line
-   or column between each 3x3 box. *)
+   or column between each box. The board is n-by-n with boxes [h] rows tall
+   and [w] columns wide (see [Sudoku.Solver.box_dims]), so every layout
+   function takes the board size [n]. *)
 let top = 2
 let left = 2
-let grid_width = 31
-let grid_height = 13
+(** [box n] is the [(height, width)] of one box on an n-by-n board. *)
+let box n = Sudoku.Solver.box_dims n
 
-(** [cell_y r] is the screen row of grid row [r]. *)
-let cell_y r = top + 1 + r + (r / 3)
+(** [grid_height n] is how many screen lines an n-by-n grid takes. *)
+let grid_height n =
+  let h, _ = box n in
+  n + (n / h) + 1
 
-(** [cell_x c] is the screen column where grid column [c] starts. *)
-let cell_x c = left + 1 + (3 * c) + (c / 3)
+(** [cell_y n r] is the screen row of grid row [r]. *)
+let cell_y n r =
+  let h, _ = box n in
+  top + 1 + r + (r / h)
 
-(** [find p] is [Some i] for the first [i] in 0..8 with [p i], else [None]. *)
-let find p = List.find_opt p (List.init 9 Fun.id)
+(** [cell_x n c] is the screen column where grid column [c] starts. *)
+let cell_x n c =
+  let _, w = box n in
+  left + 1 + (3 * c) + (c / w)
 
-(** [cell_at y x] is [Some (row, col)] if screen position ([y], [x]) is
-    inside a cell, or [None] if it is on a border or outside the grid. *)
-let cell_at y x =
+(** [find n p] is [Some i] for the first [i] in 0..n-1 with [p i], else
+    [None]. *)
+let find n p = List.find_opt p (List.init n Fun.id)
+
+(** [cell_at n y x] is [Some (row, col)] if screen position ([y], [x]) is
+    inside a cell of an n-by-n grid, or [None] if it is on a border or
+    outside the grid. *)
+let cell_at n y x =
   match
-    (find (fun r -> cell_y r = y), find (fun c -> x >= cell_x c && x < cell_x c + 3))
+    ( find n (fun r -> cell_y n r = y),
+      find n (fun c -> x >= cell_x n c && x < cell_x n c + 3) )
   with
   | Some r, Some c -> Some (r, c)
   | _ -> None
@@ -40,18 +55,24 @@ let wrong_style = { plain with foreground = Some LTerm_style.lred; bold = Some t
 let dim_style = { plain with foreground = Some LTerm_style.lblack }
 let win_style = { plain with foreground = Some LTerm_style.lgreen; bold = Some true }
 
-let draw_borders ctx =
-  let line = "+---------+---------+---------+" in
-  for k = 0 to 3 do
-    LTerm_draw.draw_string ctx (top + (4 * k)) left (zs line)
+(** [draw_borders ctx n] draws the lines around every box of an n-by-n
+    grid: a horizontal line above and below each band of boxes, and a [|]
+    on each row at the left and right edge of each box. *)
+let draw_borders ctx n =
+  let h, w = box n in
+  let segment = String.make (3 * w) '-' ^ "+" in
+  let line = "+" ^ String.concat "" (List.init (n / w) (fun _ -> segment)) in
+  for k = 0 to n / h do
+    LTerm_draw.draw_string ctx (top + ((h + 1) * k)) left (zs line)
   done;
-  for r = 0 to 8 do
-    for k = 0 to 3 do
-      LTerm_draw.draw_string ctx (cell_y r) (left + (10 * k)) (zs "|")
+  for r = 0 to n - 1 do
+    for k = 0 to n / w do
+      LTerm_draw.draw_string ctx (cell_y n r) (left + (((3 * w) + 1) * k)) (zs "|")
     done
   done
 
 let draw_cell ctx game r c =
+  let n = Game.size game in
   let text, style =
     match Game.cell game r c with
     | Game.Given n -> (Printf.sprintf " %d " n, given_style)
@@ -63,39 +84,60 @@ let draw_cell ctx game r c =
     if Game.cursor game = (r, c) then { style with reverse = Some true }
     else style
   in
-  LTerm_draw.draw_string ctx (cell_y r) (cell_x c) ~style (zs text)
+  LTerm_draw.draw_string ctx (cell_y n r) (cell_x n c) ~style (zs text)
 
-(** Everything on screen: the game, its difficulty, and a one-line
-    message (a hint's reason or a prompt). [confirm_new] is [true] after
-    one press of n while a game is in progress, so a second press is
-    needed before that game is thrown away. *)
+(** Everything on screen: the game, its difficulty, the level the next
+    new game will use, and a one-line message (a hint's reason or a
+    prompt). [confirm_new] is [true] after one press of n while a game is
+    in progress, so a second press is needed before that game is thrown
+    away. *)
 type state = {
   game : Game.t;
   difficulty : string;
+  next_level : Puzzles.level;
   message : string option;
   confirm_new : bool;
 }
 
-(** [difficulty_name sudoku] is the grader's rating of [sudoku]'s clues. *)
+(** [level_label l] is like ["Medium (9x9)"]. *)
+let level_label l =
+  let n = Puzzles.size_of_level l in
+  Printf.sprintf "%s (%dx%d)" (Puzzles.level_name l) n n
+
+(** [difficulty_name sudoku] is the chosen level of [sudoku] plus, on 9x9
+    boards, the grader's rating of its clues. *)
 let difficulty_name sudoku =
-  let grid =
-    Sudoku.Puzzles.get_puzzle sudoku |> List.map Array.of_list |> Array.of_list
-  in
-  let open Sudoku.AlternateSolver in
-  match grade_puzzle grid with
-  | Easy -> "Easy"
-  | Medium -> "Medium"
-  | Hard -> "Hard"
-  | Expert -> "Expert"
-  | Invalid -> "Unrated"
+  let level = level_label (Puzzles.level sudoku) in
+  if Puzzles.size sudoku <> 9 then level
+  else
+    let grid =
+      Puzzles.get_puzzle sudoku |> List.map Array.of_list |> Array.of_list
+    in
+    let open Sudoku.AlternateSolver in
+    match grade_puzzle grid with
+    | Easy -> level ^ ", rated Easy"
+    | Medium -> level ^ ", rated Medium"
+    | Hard -> level ^ ", rated Hard"
+    | Expert -> level ^ ", rated Expert"
+    | Invalid -> level
 
 let new_state sudoku =
   {
     game = Game.create sudoku;
     difficulty = difficulty_name sudoku;
+    next_level = Puzzles.level sudoku;
     message = None;
     confirm_new = false;
   }
+
+(** [next_in_cycle l] is the level after [l], wrapping from the hardest
+    back to the easiest. *)
+let next_in_cycle l =
+  let rec after = function
+    | x :: (y :: _ as rest) -> if x = l then y else after rest
+    | _ -> List.hd Puzzles.levels
+  in
+  after Puzzles.levels
 
 (** [hints_text n] is "no hints", "1 hint", or "[n] hints". *)
 let hints_text = function
@@ -105,15 +147,19 @@ let hints_text = function
 
 let draw_status ctx st =
   let game = st.game in
-  let y = top + grid_height + 1 in
+  let y = top + grid_height (Game.size game) + 1 in
   LTerm_draw.draw_string ctx y left ~style:dim_style
-    (zs "Click or arrows: select   1-9: enter   0/Backspace: clear");
+    (zs
+       (Printf.sprintf "Click or arrows: select   1-%d: enter   0/Backspace: clear"
+          (Game.size game)));
   LTerm_draw.draw_string ctx (y + 1) left ~style:dim_style
-    (zs "h: hint   n: new game   q: quit");
+    (zs "h: hint   l: change level   n: new game   q: quit");
+  LTerm_draw.draw_string ctx (y + 2) left ~style:dim_style
+    (zs ("Next game: " ^ level_label st.next_level));
   (match st.message with
-  | Some msg -> LTerm_draw.draw_string ctx (y + 4) left (zs msg)
+  | Some msg -> LTerm_draw.draw_string ctx (y + 5) left (zs msg)
   | None -> ());
-  let y = y + 3 in
+  let y = y + 4 in
   if Game.is_complete game then
     LTerm_draw.draw_string ctx y left ~style:win_style
       (zs
@@ -139,9 +185,10 @@ let draw st ui matrix =
     (zs
        (Printf.sprintf "%s   Hints used: %d" st.difficulty
           (Game.hints_used game)));
-  draw_borders ctx;
-  for r = 0 to 8 do
-    for c = 0 to 8 do
+  let n = Game.size game in
+  draw_borders ctx n;
+  for r = 0 to n - 1 do
+    for c = 0 to n - 1 do
       draw_cell ctx game r c
     done
   done;
@@ -178,7 +225,7 @@ let handle st ev =
           | 0x6E | 0x4E ->
               (* n or N *)
               if st.confirm_new || Game.is_complete game then
-                Some (new_state (Sudoku.Puzzles.generate ()))
+                Some (new_state (Puzzles.generate ~level:st.next_level ()))
               else
                 Some
                   {
@@ -187,12 +234,25 @@ let handle st ev =
                     message =
                       Some "Press n again to start a new game. This one will be lost.";
                   }
+          | 0x6C | 0x4C ->
+              (* l or L: choose the level for the next new game *)
+              let next_level = next_in_cycle st.next_level in
+              Some
+                {
+                  st with
+                  next_level;
+                  confirm_new = false;
+                  message =
+                    Some
+                      (Printf.sprintf "Next game: %s. Press n to start it."
+                         (level_label next_level));
+                }
           | 0x30 -> play (Game.clear game) (* 0 *)
           | d when d >= 0x31 && d <= 0x39 -> play (Game.enter game (d - 0x30))
           | _ -> Some st)
       | _ -> Some st)
   | LTerm_event.Mouse m when LTerm_mouse.button m = LTerm_mouse.Button1 -> (
-      match cell_at (LTerm_mouse.row m) (LTerm_mouse.col m) with
+      match cell_at (Game.size game) (LTerm_mouse.row m) (LTerm_mouse.col m) with
       | Some (r, c) -> play (Game.select game r c)
       | None -> Some st)
   | _ -> Some st
