@@ -45,6 +45,13 @@ val clear : t -> t
 (** [wrong_count g] is the number of cells currently showing [Wrong]. *)
 val wrong_count : t -> int
 
+(** [mistakes g] is the cumulative number of incorrect entries made in [g].
+    Correcting or clearing an entry does not reduce this count. *)
+val mistakes : t -> int
+
+(** [difficulty g] is the initial puzzle's graded difficulty. *)
+val difficulty : t -> AlternateSolver.difficulty
+
 (** [is_complete g] is [true] if every cell is [Given] or [Correct], that
     is, the player has solved the puzzle. *)
 val is_complete : t -> bool
@@ -63,3 +70,17 @@ val hints_used : t -> int
 (** [elapsed_seconds g] is the elapsed wall-clock time in seconds since
     [g] was created. *)
 val elapsed_seconds : t -> float
+
+(** [elapsed_whole_seconds g] is elapsed time, rounded down to whole
+    seconds, since [g] was created. *)
+val elapsed_whole_seconds : t -> int
+
+(** [score g] is the score for [g] using its graded difficulty, elapsed
+    whole seconds, and cumulative mistakes. It raises [Invalid_argument]
+    if the puzzle has invalid difficulty. *)
+val score : t -> int
+
+(** [score_at_elapsed_seconds g seconds] is the score for [g] using [seconds]
+    as elapsed whole seconds. It raises [Invalid_argument] if [seconds] is
+    negative or the puzzle has invalid difficulty. *)
+val score_at_elapsed_seconds : t -> int -> int

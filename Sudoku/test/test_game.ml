@@ -47,6 +47,26 @@ let tests =
       let after = Game.elapsed_seconds updated in
       assert_bool "timer starts at zero or later" (before >= 0.);
       assert_bool "timer keeps running after an update" (after > before) );
+    ( "score uses difficulty, whole seconds, and mistake penalty" >:: fun _ ->
+      let g = Game.enter (at empty_rc) (wrong_value empty_rc) in
+      let base, target, penalty =
+        match Game.difficulty g with
+        | AlternateSolver.Easy -> (100, 180, 15)
+        | AlternateSolver.Medium -> (250, 360, 25)
+        | AlternateSolver.Hard -> (500, 600, 40)
+        | AlternateSolver.Expert -> (800, 900, 50)
+        | AlternateSolver.Invalid -> assert_failure "generated puzzle is invalid"
+      in
+      let before = Game.elapsed_whole_seconds g in
+      let score = Game.score g in
+      let after = Game.elapsed_whole_seconds g in
+      let possible_scores =
+        List.init (max 1 (after - before + 1)) (fun i ->
+            let elapsed = before + i in
+            base + max 0 (target - elapsed) - penalty)
+      in
+      assert_bool "score follows configured formula"
+        (List.mem score possible_scores) );
     ( "move stops at edges" >:: fun _ ->
       let g = Game.create sudoku in
       assert_equal (0, 0) (Game.cursor (Game.move g (-1) (-1)));
@@ -73,6 +93,21 @@ let tests =
       let g = Game.enter (at empty_rc) v in
       assert_equal (Game.Wrong v) (Game.cell g r c);
       assert_equal 1 (Game.wrong_count g) );
+    ( "mistakes accumulate independently of current wrong cells" >:: fun _ ->
+      let r, c = empty_rc in
+      let g = Game.enter (at empty_rc) (wrong_value empty_rc) in
+      assert_equal 1 (Game.mistakes g);
+      let cleared = Game.clear g in
+      assert_equal 0 (Game.wrong_count cleared);
+      assert_equal 1 (Game.mistakes cleared);
+      let corrected = Game.enter cleared solution.(r).(c) in
+      assert_equal 1 (Game.mistakes corrected) );
+    ( "correct or invalid entries do not count as mistakes" >:: fun _ ->
+      let r, c = empty_rc in
+      let g = at empty_rc in
+      let g = Game.enter g 0 in
+      let g = Game.enter g solution.(r).(c) in
+      assert_equal 0 (Game.mistakes g) );
     ( "clear removes entry" >:: fun _ ->
       let r, c = empty_rc in
       let g = Game.clear (Game.enter (at empty_rc) 5) in
