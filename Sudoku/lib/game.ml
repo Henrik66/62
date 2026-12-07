@@ -4,19 +4,16 @@ type cell =
   | Wrong of int
   | Empty
 
-(* AF: [{ sudoku; givens; entries; cursor }] is a game of [sudoku] where
-   [givens.(r).(c) = Some n] means cell (r, c) is the clue [n],
-   [entries.(r).(c) = Some n] means the player typed [n] there, and [cursor]
-   is the selected (row, col), and [hints] is how many hints the player
-   has used.
+(* AF: [{ sudoku; givens; entries; cursor; hints; mistakes; difficulty;
+   started_at }] is a game of [sudoku] where [givens.(r).(c) = Some n] means
+   cell (r, c) is the clue [n], [entries.(r).(c) = Some n] means the player
+   typed [n] there, [cursor] is the selected (row, col), [hints] is how many
+   hints the player has used, [mistakes] is the total number of incorrect
+   entries, [difficulty] is the rating of the initial puzzle, and
+   [started_at] is the wall-clock time the game was created.
    RI: Let n = [Puzzles.size sudoku]. [givens] and [entries] are n-by-n;
    no cell is [Some] in both; every [Some d] has [d] in 1..n; both
-   components of [cursor] are in 0..n-1; [hints >= 0].
-   has used, [mistakes] is the total number of incorrect entries, and
-   [difficulty] is the rating of the initial puzzle.
-   RI: [givens] and [entries] are 9x9; no cell is [Some] in both; every
-   [Some n] has [n] in 1..9; both components of [cursor] are in 0..8;
-   [hints >= 0] and [mistakes >= 0].
+   components of [cursor] are in 0..n-1; [hints >= 0] and [mistakes >= 0].
    [entries] is never mutated after a [t] is built, so values can share it. *)
 type t = {
   sudoku : Puzzles.t;
@@ -79,7 +76,7 @@ let set_entry g v =
     { g with entries }
 
 let enter g n =
-  if n < 1 || n > g then g
+  if n < 1 || n > size g then g
   else
     let r, c = g.cursor in
     if g.givens.(r).(c) <> None then g
