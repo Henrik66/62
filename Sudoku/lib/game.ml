@@ -101,7 +101,9 @@ let difficulty g = g.difficulty
 let elapsed_seconds g = Unix.gettimeofday () -. g.started_at
 let elapsed_whole_seconds g = max 0 (int_of_float (elapsed_seconds g))
 
-let score g =
+let score_at_elapsed_seconds g elapsed_seconds =
+  if elapsed_seconds < 0 then
+    invalid_arg "Game.score_at_elapsed_seconds: elapsed seconds must be non-negative";
   let base_points, target_seconds, mistake_penalty =
     match g.difficulty with
     | AlternateSolver.Easy -> (100, 3 * 60, 15)
@@ -112,8 +114,10 @@ let score g =
         invalid_arg "Game.score: cannot score a puzzle with invalid difficulty"
   in
   base_points
-  + max 0 (target_seconds - elapsed_whole_seconds g)
+  + max 0 (target_seconds - elapsed_seconds)
   - (g.mistakes * mistake_penalty)
+
+let score g = score_at_elapsed_seconds g (elapsed_whole_seconds g)
 
 (** [known_board g] is the grid of givens and correct entries in [g], with
     every other cell empty. *)

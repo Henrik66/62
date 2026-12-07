@@ -79,3 +79,8 @@ val elapsed_whole_seconds : t -> int
     whole seconds, and cumulative mistakes. It raises [Invalid_argument]
     if the puzzle has invalid difficulty. *)
 val score : t -> int
+
+(** [score_at_elapsed_seconds g seconds] is the score for [g] using [seconds]
+    as elapsed whole seconds. It raises [Invalid_argument] if [seconds] is
+    negative or the puzzle has invalid difficulty. *)
+val score_at_elapsed_seconds : t -> int -> int
