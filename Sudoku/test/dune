@@ -1,3 +1,7 @@
 (tests
  (names test_Sudoku test_solver test_game test_solver_suite test_leaderboard test_levels test_grader)
  (libraries Sudoku ounit2 unix))
+
+(tests
+ (names test_integration test_edge_cases)
+ (libraries Sudoku ounit2 unix))
