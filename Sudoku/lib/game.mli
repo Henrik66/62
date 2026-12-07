@@ -48,3 +48,14 @@ val wrong_count : t -> int
 (** [is_complete g] is [true] if every cell is [Given] or [Correct], that
     is, the player has solved the puzzle. *)
 val is_complete : t -> bool
+
+(** [hint g] is [(g', reason)], where [g'] is [g] with one more cell filled
+    in correctly, that cell selected, and one more hint counted, and
+    [reason] explains in plain words why that digit goes there. It uses
+    logic when it can and otherwise reveals the selected cell (or the first
+    unsolved cell if the selected one is already correct). If [g] is
+    already complete, [g'] is [g] and no hint is counted. *)
+val hint : t -> t * string
+
+(** [hints_used g] is the number of hints used to reach [g]. *)
+val hints_used : t -> int

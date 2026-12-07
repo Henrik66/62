@@ -7,15 +7,18 @@ type cell =
 (* AF: [{ sudoku; givens; entries; cursor }] is a game of [sudoku] where
    [givens.(r).(c) = Some n] means cell (r, c) is the clue [n],
    [entries.(r).(c) = Some n] means the player typed [n] there, and [cursor]
-   is the selected (row, col).
+   is the selected (row, col), and [hints] is how many hints the player
+   has used.
    RI: [givens] and [entries] are 9x9; no cell is [Some] in both; every
-   [Some n] has [n] in 1..9; both components of [cursor] are in 0..8.
+   [Some n] has [n] in 1..9; both components of [cursor] are in 0..8;
+   [hints >= 0].
    [entries] is never mutated after a [t] is built, so values can share it. *)
 type t = {
   sudoku : Puzzles.t;
   givens : int option array array;
   entries : int option array array;
   cursor : int * int;
+  hints : int;
 }
 
 let clamp i = max 0 (min 8 i)
@@ -25,7 +28,7 @@ let create sudoku =
     Puzzles.get_puzzle sudoku
     |> List.map Array.of_list |> Array.of_list
   in
-  { sudoku; givens; entries = Array.make_matrix 9 9 None; cursor = (0, 0) }
+  { sudoku; givens; entries = Array.make_matrix 9 9 None; cursor = (0, 0); hints = 0 }
 
 let cell g row col =
   match (g.givens.(row).(col), g.entries.(row).(col)) with
@@ -68,3 +71,41 @@ let wrong_count g = count g (function Wrong _ -> true | _ -> false)
 
 let is_complete g =
   count g (function Given _ | Correct _ -> true | _ -> false) = 81
+
+let hints_used g = g.hints
+
+(** [known_board g] is the grid of givens and correct entries in [g], with
+    every other cell empty. *)
+let known_board g =
+  Array.init 9 (fun r ->
+      Array.init 9 (fun c ->
+          match cell g r c with
+          | Given n | Correct n -> Some n
+          | Wrong _ | Empty -> None))
+
+(** [reveal_target g] is the selected cell if it is not yet correct, or
+    else the first such cell in reading order. Requires: [g] is not
+    complete. *)
+let reveal_target g =
+  let open_cell (r, c) =
+    match cell g r c with Wrong _ | Empty -> true | Given _ | Correct _ -> false
+  in
+  if open_cell g.cursor then g.cursor
+  else List.find open_cell (List.init 81 (fun i -> (i / 9, i mod 9)))
+
+let hint g =
+  if is_complete g then (g, "The puzzle is already solved.")
+  else
+    let row, col, digit, reason =
+      match AlternateSolver.next_step (known_board g) with
+      | Some s -> (s.row, s.col, s.digit, s.reason)
+      | None ->
+          let r, c = reveal_target g in
+          let solution = Puzzles.get_solution g.sudoku in
+          ( r,
+            c,
+            List.nth (List.nth solution r) c,
+            "No simple step is left, so this cell's answer was revealed." )
+    in
+    let g = set_entry (select g row col) (Some digit) in
+    ({ g with hints = g.hints + 1 }, reason)

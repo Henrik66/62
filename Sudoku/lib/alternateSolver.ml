@@ -346,3 +346,67 @@ let grade_puzzle (puzzle : Solver.puzzle) =
     let grade_report = loop 0 [] in
     grade_report.difficulty 
 
+
+
+(* ---------- Hints ---------- *)
+
+type step = { row : int; col : int; digit : int; reason : string }
+
+(* [units] lists the 9 rows, then the 9 columns, then the 9 boxes. *)
+let unit_name index =
+  if index < 9 then "row" else if index < 18 then "column" else "box"
+
+let naked_single puzzle candidates =
+  List.find_map
+    (fun (row, col) ->
+      if puzzle.(row).(col) <> None then None
+      else
+        match BitSet.to_digit candidates.(row).(col) with
+        | Some digit ->
+            Some
+              {
+                row;
+                col;
+                digit;
+                reason =
+                  Printf.sprintf
+                    "%d is the only digit not already in this cell's row, \
+                     column, or box."
+                    digit;
+              }
+        | None -> None)
+    (List.concat row_units)
+
+let hidden_single puzzle candidates =
+  List.find_map
+    (fun (index, unit) ->
+      List.find_map
+        (fun digit ->
+          match
+            List.filter
+              (fun (row, col) ->
+                puzzle.(row).(col) = None
+                && BitSet.mem digit candidates.(row).(col))
+              unit
+          with
+          | [ (row, col) ] ->
+              Some
+                {
+                  row;
+                  col;
+                  digit;
+                  reason =
+                    Printf.sprintf "This is the only cell in its %s where %d can go."
+                      (unit_name index) digit;
+                }
+          | _ -> None)
+        (List.init 9 (fun i -> i + 1)))
+    (List.mapi (fun i unit -> (i, unit)) units)
+
+let next_step (puzzle : Solver.puzzle) =
+  if not (board_shape_is_valid puzzle) then None
+  else
+    let candidates = initial_candidates puzzle in
+    match naked_single puzzle candidates with
+    | Some step -> Some step
+    | None -> hidden_single puzzle candidates

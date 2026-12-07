@@ -89,6 +89,49 @@ let tests =
       assert_bool "solved" (Game.is_complete solved);
       let broken = fill solved empty_rc (wrong_value empty_rc) in
       assert_bool "one wrong cell" (not (Game.is_complete broken)) );
+    ( "hint fills a correct cell and selects it" >:: fun _ ->
+      let g, reason = Game.hint (Game.create sudoku) in
+      let r, c = Game.cursor g in
+      assert_equal (Game.Correct solution.(r).(c)) (Game.cell g r c);
+      assert_equal 1 (Game.hints_used g);
+      assert_bool "reason is not empty" (reason <> "") );
+    ( "hints alone solve the puzzle" >:: fun _ ->
+      let rec go g n =
+        if Game.is_complete g then (g, n)
+        else if n > 81 then assert_failure "too many hints"
+        else go (fst (Game.hint g)) (n + 1)
+      in
+      let g, n = go (Game.create sudoku) 0 in
+      assert_equal (List.length empty_cells) n;
+      assert_equal n (Game.hints_used g) );
+    ( "hint replaces a wrong entry when it reveals" >:: fun _ ->
+      let r, c = empty_rc in
+      let g = Game.enter (at empty_rc) (wrong_value empty_rc) in
+      let rec go g =
+        if Game.is_complete g then g else go (fst (Game.hint g))
+      in
+      let g = go g in
+      assert_equal (Game.Correct solution.(r).(c)) (Game.cell g r c);
+      assert_equal 0 (Game.wrong_count g) );
+    ( "hint on a solved game does nothing" >:: fun _ ->
+      let solved =
+        List.fold_left
+          (fun g (r, c) -> Game.enter (Game.select g r c) solution.(r).(c))
+          (Game.create sudoku) empty_cells
+      in
+      let g, _ = Game.hint solved in
+      assert_equal 0 (Game.hints_used g);
+      assert_equal (Game.cursor solved) (Game.cursor g) );
+    ( "next_step finds the last empty cell" >:: fun _ ->
+      let r, c = empty_rc in
+      let grid = Array.map (Array.map Option.some) solution in
+      grid.(r).(c) <- None;
+      match AlternateSolver.next_step grid with
+      | Some s ->
+          assert_equal (r, c, solution.(r).(c)) (s.row, s.col, s.digit)
+      | None -> assert_failure "expected a step" );
+    ( "next_step on an empty grid has no step" >:: fun _ ->
+      assert_equal None (AlternateSolver.next_step (Array.make_matrix 9 9 None)) );
   ]
 
 let () = run_test_tt_main ("Game" >::: tests)
