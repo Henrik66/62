@@ -12,6 +12,11 @@ type cell =
    RI: Let n = [Puzzles.size sudoku]. [givens] and [entries] are n-by-n;
    no cell is [Some] in both; every [Some d] has [d] in 1..n; both
    components of [cursor] are in 0..n-1; [hints >= 0].
+   has used, [mistakes] is the total number of incorrect entries, and
+   [difficulty] is the rating of the initial puzzle.
+   RI: [givens] and [entries] are 9x9; no cell is [Some] in both; every
+   [Some n] has [n] in 1..9; both components of [cursor] are in 0..8;
+   [hints >= 0] and [mistakes >= 0].
    [entries] is never mutated after a [t] is built, so values can share it. *)
 type t = {
   sudoku : Puzzles.t;
@@ -19,6 +24,8 @@ type t = {
   entries : int option array array;
   cursor : int * int;
   hints : int;
+  mistakes : int;
+  difficulty : AlternateSolver.difficulty;
   started_at : float;
 }
 
@@ -34,6 +41,7 @@ let create sudoku =
     Puzzles.get_puzzle sudoku
     |> List.map Array.of_list |> Array.of_list
   in
+  let difficulty = AlternateSolver.grade_puzzle givens in
   {
     sudoku;
     givens;
@@ -41,6 +49,8 @@ let create sudoku =
       Array.make_matrix (Puzzles.size sudoku) (Puzzles.size sudoku) None;
     cursor = (0, 0);
     hints = 0;
+    mistakes = 0;
+    difficulty;
     started_at = Unix.gettimeofday ();
   }
 
@@ -68,7 +78,16 @@ let set_entry g v =
     entries.(r).(c) <- v;
     { g with entries }
 
-let enter g n = if n < 1 || n > size g then g else set_entry g (Some n)
+let enter g n =
+  if n < 1 || n > g then g
+  else
+    let r, c = g.cursor in
+    if g.givens.(r).(c) <> None then g
+    else
+      let updated = set_entry g (Some n) in
+      if Puzzles.validate n r c g.sudoku then updated
+      else { updated with mistakes = g.mistakes + 1 }
+
 let clear g = set_entry g None
 
 (** [count g p] is the number of cells of [g] whose [cell] satisfies [p]. *)
@@ -88,7 +107,28 @@ let is_complete g =
   = size g * size g
 
 let hints_used g = g.hints
+let mistakes g = g.mistakes
+let difficulty g = g.difficulty
 let elapsed_seconds g = Unix.gettimeofday () -. g.started_at
+let elapsed_whole_seconds g = max 0 (int_of_float (elapsed_seconds g))
+
+let score_at_elapsed_seconds g elapsed_seconds =
+  if elapsed_seconds < 0 then
+    invalid_arg "Game.score_at_elapsed_seconds: elapsed seconds must be non-negative";
+  let base_points, target_seconds, mistake_penalty =
+    match g.difficulty with
+    | AlternateSolver.Easy -> (100, 3 * 60, 15)
+    | AlternateSolver.Medium -> (250, 6 * 60, 25)
+    | AlternateSolver.Hard -> (500, 10 * 60, 40)
+    | AlternateSolver.Expert -> (800, 15 * 60, 50)
+    | AlternateSolver.Invalid ->
+        invalid_arg "Game.score: cannot score a puzzle with invalid difficulty"
+  in
+  base_points
+  + max 0 (target_seconds - elapsed_seconds)
+  - (g.mistakes * mistake_penalty)
+
+let score g = score_at_elapsed_seconds g (elapsed_whole_seconds g)
 
 (** [known_board g] is the grid of givens and correct entries in [g], with
     every other cell empty. *)
