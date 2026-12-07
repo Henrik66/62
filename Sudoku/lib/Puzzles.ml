@@ -1,159 +1,230 @@
-(*Representation of sudoku puzzles and generators*)
+(* Representation of sudoku puzzles and generators *)
 let () = Random.self_init ()
-type t = { puzzle : int option array array; solution : int array array }
 
-(* Representation invariant: 
-   - The puzzle is a 9x9 grid where each cell can be None (empty) or Some int (filled).
-   - The solution is a 9x9 grid of integers from 1 to 9. Each row, column, and 3x3 subgrid 
-   must contain all numbers from 1 to 9 without repetition.
-   *)
-(** [rep_ok sudoku] checks whether [sudoku]'s solution is a valid completed
-    9-by-9 Sudoku grid: every row, column, and 3-by-3 box has no duplicates
-    and contains values in the range 1 through 9. *)
+type level = Tiny | Beginner | Easy | Medium | Hard | Expert
+
+(* The public values below are specified in Puzzles.mli. *)
+
+let levels = [ Tiny; Beginner; Easy; Medium; Hard; Expert ]
+
+let level_name = function
+  | Tiny -> "Tiny"
+  | Beginner -> "Beginner"
+  | Easy -> "Easy"
+  | Medium -> "Medium"
+  | Hard -> "Hard"
+  | Expert -> "Expert"
+
+let level_of_string s =
+  List.find_opt
+    (fun l -> String.lowercase_ascii (level_name l) = String.lowercase_ascii s)
+    levels
+
+let size_of_level = function
+  | Tiny -> 4
+  | Beginner -> 6
+  | Easy | Medium | Hard | Expert -> 9
+
+(* How many clues each level keeps. The generator stops removing clues once
+   it is down to this many, so a bigger number means more information and
+   an easier puzzle. [0] means "remove every clue you can while the puzzle
+   still has exactly one solution". *)
+let clue_target = function
+  | Tiny -> 6
+  | Beginner -> 14
+  | Easy -> 40
+  | Medium -> 32
+  | Hard | Expert -> 0
+
+type t = {
+  puzzle : int option array array;
+  solution : int array array;
+  level : level;
+}
+
+(* AF: [{ puzzle; solution; level }] is a puzzle at difficulty [level]
+   whose clues are the [Some] cells of [puzzle] and whose answer key is
+   [solution].
+   RI: Let n = [size_of_level level] and (h, w) = [Solver.box_dims n].
+   [puzzle] and [solution] are n-by-n. Every row, every column, and every
+   h-by-w box of [solution] holds 1 through n exactly once. Every [Some d]
+   in [puzzle] equals the [solution] digit in that cell. *)
+
+(** [rep_ok sudoku] checks the representation invariant above. *)
 let rep_ok (sudoku : t) : bool =
-  let valid_solution_shape =
-    Array.length sudoku.solution = 9
-    && Array.for_all (fun row -> Array.length row = 9) sudoku.solution
+  let n = size_of_level sudoku.level in
+  let h, w = Solver.box_dims n in
+  let square a =
+    Array.length a = n && Array.for_all (fun r -> Array.length r = n) a
   in
-  let valid_puzzle_shape =
-    Array.length sudoku.puzzle = 9
-    && Array.for_all (fun row -> Array.length row = 9) sudoku.puzzle
-  in
-  if not (valid_solution_shape && valid_puzzle_shape) then false
+  if not (square sudoku.solution && square sudoku.puzzle) then false
   else
     let valid_group nums =
-      let seen = Array.make 10 false in
-      Array.for_all (fun num ->
-        num >= 1 && num <= 9
-        && (if seen.(num) then false else (seen.(num) <- true; true))
-      ) nums
+      let seen = Array.make (n + 1) false in
+      Array.for_all
+        (fun d ->
+          d >= 1 && d <= n
+          && if seen.(d) then false else (seen.(d) <- true; true))
+        nums
     in
-    let rows_valid = Array.for_all valid_group sudoku.solution in
-    let cols_valid =
-      Array.for_all (fun col ->
-        valid_group (Array.init 9 (fun row -> sudoku.solution.(row).(col)))
-      ) (Array.init 9 Fun.id)
-    in
-    let subgrids_valid =
-      List.for_all (fun (start_row, start_col) ->
-        valid_group
-          (Array.init 9 (fun i ->
-             sudoku.solution.(start_row + (i / 3)).(start_col + (i mod 3))))
-      ) [(0,0); (0,3); (0,6); (3,0); (3,3); (3,6); (6,0); (6,3); (6,6)]
+    let idx = Array.init n Fun.id in
+    let col i = Array.map (fun r -> sudoku.solution.(r).(i)) idx in
+    (* Box [i] counts left to right, then top to bottom; there are
+       [n / w] boxes in each band. *)
+    let box i =
+      let r0 = i / (n / w) * h and c0 = i mod (n / w) * w in
+      Array.map (fun k -> sudoku.solution.(r0 + (k / w)).(c0 + (k mod w))) idx
     in
     let clues_valid =
-      Array.for_all (fun row ->
-        Array.for_all (fun col ->
-          let clue = sudoku.puzzle.(row).(col) in
-          let solution = sudoku.solution.(row).(col) in
-          match clue with
-          | None -> true
-          | Some num -> num >= 1 && num <= 9 && num = solution
-        ) (Array.init 9 Fun.id)
-      ) (Array.init 9 Fun.id)
+      Array.for_all
+        (fun r ->
+          Array.for_all
+            (fun c ->
+              match sudoku.puzzle.(r).(c) with
+              | None -> true
+              | Some d -> d = sudoku.solution.(r).(c))
+            idx)
+        idx
     in
-    rows_valid && cols_valid && subgrids_valid && clues_valid
+    Array.for_all
+      (fun i ->
+        valid_group sudoku.solution.(i) && valid_group (col i)
+        && valid_group (box i))
+      idx
+    && clues_valid
 
-(** [randomize lst] returns the elements of [lst] in a randomly shuffled
-    order. *)
-let randomize lst =
-  let row = Array.of_list lst in 
-  for i = 8 downto 1 do
+(** [shuffle a] shuffles array [a] in place (Fisher-Yates). *)
+let shuffle a =
+  for i = Array.length a - 1 downto 1 do
     let j = Random.int (i + 1) in
-    let temp = row.(i) in
-    row.(i) <- row.(j);
-    row.(j) <- temp;
-  done;
-  Array.to_list row
+    let tmp = a.(i) in
+    a.(i) <- a.(j);
+    a.(j) <- tmp
+  done
+
 (** [is_valid grid row col num] is [true] if [num] can be placed at
-    ([row], [col]) without repeating a value in that row, column, or 3-by-3
-    box. [grid] uses [0] to represent an empty cell. *)
+    ([row], [col]) without repeating a value in that row, column, or box.
+    [grid] uses [0] to represent an empty cell. *)
 let is_valid grid row col num =
-  let box_row = (row / 3) * 3 in
-  let box_col = (col / 3) * 3 in
-  let rec check i = if i < 9 then
-      if grid.(row).(i) = num || grid.(i).(col) =  num ||
-         grid.(box_row + (i / 3)).(box_col + (i mod 3)) =  num
-      then false else check (i + 1)
-    else true
-  in check 0
+  let n = Array.length grid in
+  let h, w = Solver.box_dims n in
+  let box_row = row / h * h and box_col = col / w * w in
+  let rec check i =
+    if i = n then true
+    else if
+      grid.(row).(i) = num
+      || grid.(i).(col) = num
+      || grid.(box_row + (i / w)).(box_col + (i mod w)) = num
+    then false
+    else check (i + 1)
+  in
+  check 0
 
 (** [fill_grid grid row col] fills [grid] with a valid completed Sudoku,
-    starting at ([row], [col]). It returns [true] when the grid is filled
-    and [false] if the current choices cannot produce a solution. The grid is
-    updated in place. *)
+    starting at ([row], [col]), trying digits in a random order. It returns
+    [true] when the grid is filled and [false] if the current choices cannot
+    produce a solution. The grid is updated in place. *)
 let rec fill_grid grid row col =
-  if row = 9 then true
+  let n = Array.length grid in
+  if row = n then true
   else
-    let next_row, next_col = if col = 8 then (row + 1, 0) else (row, col + 1) in
-    let candidates = randomize [1; 2; 3; 4; 5; 6; 7; 8; 9] in
-    let rec try_candidates = function
-    | [] -> false
-    | n :: rest ->
-      if is_valid grid row col n then begin
-            grid.(row).(col) <- n;
-            if fill_grid grid next_row next_col then true
-            else begin
-              grid.(row).(col) <- 0;
-              try_candidates rest
-            end
-             end else
-            try_candidates rest
+    let next_row, next_col =
+      if col = n - 1 then (row + 1, 0) else (row, col + 1)
     in
-    try_candidates candidates
+    let candidates = Array.init n (fun i -> i + 1) in
+    shuffle candidates;
+    Array.exists
+      (fun d ->
+        is_valid grid row col d
+        && begin
+             grid.(row).(col) <- d;
+             fill_grid grid next_row next_col
+             || begin
+                  grid.(row).(col) <- 0;
+                  false
+                end
+           end)
+      candidates
 
-(** [generate ()] creates a complete valid Sudoku solution, then removes clues
-    in a randomized order. A clue is kept removed only when the resulting
-    puzzle still has exactly one solution. *)
-let generate () : t =
-  let solution = Array.make_matrix 9 9 0 in
+(** [remove_clues solution target] is a puzzle made from [solution] by
+    trying to empty each cell once, in a random order. A cell stays empty
+    only when the puzzle still has exactly one solution, and removal stops
+    once only [target] clues are left. *)
+let remove_clues solution target =
+  let n = Array.length solution in
+  let puzzle = Array.map (Array.map (fun d -> Some d)) solution in
+  let cells = Array.init (n * n) Fun.id in
+  shuffle cells;
+  let clues = ref (n * n) in
+  Array.iter
+    (fun cell ->
+      if !clues > target then begin
+        let r = cell / n and c = cell mod n in
+        let saved = puzzle.(r).(c) in
+        puzzle.(r).(c) <- None;
+        if Solver.count_solutions puzzle = 1 then decr clues
+        else puzzle.(r).(c) <- saved
+      end)
+    cells;
+  puzzle
+
+(** [make level] is one freshly generated puzzle at [level]. *)
+let make level =
+  let n = size_of_level level in
+  let solution = Array.make_matrix n n 0 in
   ignore (fill_grid solution 0 0);
-(* Start with every cell of the completed solution as a clue. *)
-let puzzle = Array.map Array.copy solution in
-let puzzle = Array.map (Array.map (fun n -> Some n)) puzzle in
+  { puzzle = remove_clues solution (clue_target level); solution; level }
 
-(* Shuffle the cell indices so each generated puzzle tries removals in a
-   different order. *)
-let cells = List.init 81 Fun.id |> Array.of_list in
-for i = 80 downto 1 do
-  let j = Random.int (i + 1) in
-  let temp = cells.(i) in
-  cells.(i) <- cells.(j);
-  cells.(j) <- temp
-done;
+(** [needs_advanced p] is [true] if the grader rates [p] Hard or Expert,
+    meaning the simplest solving rules are not enough to finish it. *)
+let needs_advanced p =
+  match AlternateSolver.grade_puzzle p.puzzle with
+  | Hard | Expert -> true
+  | Easy | Medium | Invalid -> false
 
-(* Try removing each clue. Restore it whenever removal makes the puzzle
-   unsolvable or gives it more than one solution. *)
-Array.iter (fun cell ->
-  let row = cell / 9 in
-  let col = cell mod 9 in
-  let saved = puzzle.(row).(col) in
-  puzzle.(row).(col) <- None;
-  if Solver.count_solutions puzzle <> 1 then
-    puzzle.(row).(col) <- saved
-) cells;
+(* How many puzzles [generate ~level:Expert] tries before settling for its
+   last attempt. Each try takes a few milliseconds. *)
+let expert_attempts = 50
 
-{ puzzle; solution }
+(** [generate ?level ()] makes a puzzle at [level] (default [Hard]). An
+    [Expert] puzzle is a [Hard] one (fewest clues) that the grader also
+    rates Hard or Expert; generation retries until it finds one, up to
+    [expert_attempts] times. *)
+let generate ?(level = Hard) () : t =
+  match level with
+  | Expert ->
+      let rec attempt k =
+        let p = make Expert in
+        if k <= 1 || needs_advanced p then p else attempt (k - 1)
+      in
+      attempt expert_attempts
+  | _ -> make level
+
+let level (sudoku : t) = sudoku.level
+let size (sudoku : t) = Array.length sudoku.solution
+
+let clue_count (sudoku : t) =
+  Array.fold_left
+    (fun acc row ->
+      Array.fold_left
+        (fun acc cell -> if cell = None then acc else acc + 1)
+        acc row)
+    0 sudoku.puzzle
 
 (** [get_puzzle sudoku] returns the puzzle as a list of rows. Empty cells are
     represented by [None], and clue values by [Some n]. *)
 let get_puzzle (sudoku : t) : int option list list =
-    Array.to_list (Array.map Array.to_list sudoku.puzzle)
+  Array.to_list (Array.map Array.to_list sudoku.puzzle)
 
 (** [get_solution sudoku] returns the completed solution as a list of rows. *)
-    let get_solution (sudoku : t) : int list list =
-    Array.to_list (Array.map Array.to_list sudoku.solution)
+let get_solution (sudoku : t) : int list list =
+  Array.to_list (Array.map Array.to_list sudoku.solution)
 
+let validate num row col (sudoku : t) = sudoku.solution.(row).(col) = num
 
-(** [check num row col gen_solution] checks whether [num] is the solution
-    value at ([row], [col]) in [gen_solution]. If correct, it records [num]
-    in the puzzle and returns [true]; otherwise it returns [false]. *)
-  let validate num row col (gen_solution : t) =
-    (gen_solution.solution).(row).(col) = num
-    
-let set num row col (gen_solution : t) =
-  gen_solution.puzzle.(row).(col) <- Some num;
-  gen_solution
+let set num row col (sudoku : t) =
+  sudoku.puzzle.(row).(col) <- Some num;
+  sudoku
 
-let is_solved (gen_solution : t) =
-  Array.for_all (Array.for_all (fun cell -> cell <> None)) gen_solution.puzzle
+let is_solved (sudoku : t) =
+  Array.for_all (Array.for_all (fun cell -> cell <> None)) sudoku.puzzle

@@ -3,8 +3,9 @@
 
     Values of type [t] are immutable. Every function that "changes" a game
     returns a new one, so the UI can keep old states if it wants (for
-    example, for an undo feature later). Rows and columns are numbered 0
-    through 8, starting from the top-left cell. *)
+    example, for an undo feature later). The board is n-by-n, where n is
+    [size g] (4, 6, or 9). Rows and columns are numbered 0 through n-1,
+    starting from the top-left cell. *)
 
 type t
 
@@ -19,15 +20,18 @@ type cell =
     top-left cell selected. It reads [p] but does not modify it. *)
 val create : Puzzles.t -> t
 
+(** [size g] is the side length of [g]'s board. *)
+val size : t -> int
+
 (** [cell g row col] is what the cell at ([row], [col]) shows in [g].
-    Requires: [row] and [col] are in 0..8. *)
+    Requires: [row] and [col] are in 0..[size g - 1]. *)
 val cell : t -> int -> int -> cell
 
 (** [cursor g] is the ([row], [col]) of the selected cell. *)
 val cursor : t -> int * int
 
 (** [select g row col] is [g] with the cell at ([row], [col]) selected.
-    Coordinates outside 0..8 are clamped to the nearest edge. *)
+    Coordinates outside 0..[size g - 1] are clamped to the nearest edge. *)
 val select : t -> int -> int -> t
 
 (** [move g dr dc] is [g] with the selection moved by [dr] rows and [dc]
@@ -35,7 +39,8 @@ val select : t -> int -> int -> t
 val move : t -> int -> int -> t
 
 (** [enter g n] is [g] with [n] typed into the selected cell. It is [g]
-    unchanged if the selected cell is a given or [n] is not in 1..9. *)
+    unchanged if the selected cell is a given or [n] is not in
+    1..[size g]. *)
 val enter : t -> int -> t
 
 (** [clear g] is [g] with the player's entry in the selected cell removed.

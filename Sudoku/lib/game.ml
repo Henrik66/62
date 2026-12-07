@@ -8,6 +8,10 @@ type cell =
    [givens.(r).(c) = Some n] means cell (r, c) is the clue [n],
    [entries.(r).(c) = Some n] means the player typed [n] there, and [cursor]
    is the selected (row, col), and [hints] is how many hints the player
+   has used.
+   RI: Let n = [Puzzles.size sudoku]. [givens] and [entries] are n-by-n;
+   no cell is [Some] in both; every [Some d] has [d] in 1..n; both
+   components of [cursor] are in 0..n-1; [hints >= 0].
    has used, [mistakes] is the total number of incorrect entries, and
    [difficulty] is the rating of the initial puzzle.
    RI: [givens] and [entries] are 9x9; no cell is [Some] in both; every
@@ -25,7 +29,12 @@ type t = {
   started_at : float;
 }
 
-let clamp i = max 0 (min 8 i)
+(** [size g] is the side length of [g]'s board (4, 6, or 9). *)
+let size g = Array.length g.givens
+
+(** [clamp g i] is [i] moved into the range 0..[size g - 1], so the
+    cursor can never leave the board. *)
+let clamp g i = max 0 (min (size g - 1) i)
 
 let create sudoku =
   let givens =
@@ -36,7 +45,8 @@ let create sudoku =
   {
     sudoku;
     givens;
-    entries = Array.make_matrix 9 9 None;
+    entries =
+      Array.make_matrix (Puzzles.size sudoku) (Puzzles.size sudoku) None;
     cursor = (0, 0);
     hints = 0;
     mistakes = 0;
@@ -52,7 +62,7 @@ let cell g row col =
   | None, None -> Empty
 
 let cursor g = g.cursor
-let select g row col = { g with cursor = (clamp row, clamp col) }
+let select g row col = { g with cursor = (clamp g row, clamp g col) }
 
 let move g dr dc =
   let r, c = g.cursor in
@@ -69,7 +79,7 @@ let set_entry g v =
     { g with entries }
 
 let enter g n =
-  if n < 1 || n > 9 then g
+  if n < 1 || n > g then g
   else
     let r, c = g.cursor in
     if g.givens.(r).(c) <> None then g
@@ -83,8 +93,8 @@ let clear g = set_entry g None
 (** [count g p] is the number of cells of [g] whose [cell] satisfies [p]. *)
 let count g p =
   let total = ref 0 in
-  for r = 0 to 8 do
-    for c = 0 to 8 do
+  for r = 0 to size g - 1 do
+    for c = 0 to size g - 1 do
       if p (cell g r c) then incr total
     done
   done;
@@ -93,7 +103,8 @@ let count g p =
 let wrong_count g = count g (function Wrong _ -> true | _ -> false)
 
 let is_complete g =
-  count g (function Given _ | Correct _ -> true | _ -> false) = 81
+  count g (function Given _ | Correct _ -> true | _ -> false)
+  = size g * size g
 
 let hints_used g = g.hints
 let mistakes g = g.mistakes
@@ -122,8 +133,8 @@ let score g = score_at_elapsed_seconds g (elapsed_whole_seconds g)
 (** [known_board g] is the grid of givens and correct entries in [g], with
     every other cell empty. *)
 let known_board g =
-  Array.init 9 (fun r ->
-      Array.init 9 (fun c ->
+  Array.init (size g) (fun r ->
+      Array.init (size g) (fun c ->
           match cell g r c with
           | Given n | Correct n -> Some n
           | Wrong _ | Empty -> None))
@@ -136,7 +147,9 @@ let reveal_target g =
     match cell g r c with Wrong _ | Empty -> true | Given _ | Correct _ -> false
   in
   if open_cell g.cursor then g.cursor
-  else List.find open_cell (List.init 81 (fun i -> (i / 9, i mod 9)))
+  else
+    let n = size g in
+    List.find open_cell (List.init (n * n) (fun i -> (i / n, i mod n)))
 
 let hint g =
   if is_complete g then (g, "The puzzle is already solved.")
