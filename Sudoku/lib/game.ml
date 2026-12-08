@@ -12,7 +12,7 @@ type cell =
    [cursor] is the selected (row, col), [hints] is how many hints the
    player has used, [mistakes] is how many wrong entries checks found,
    [difficulty] is the rating of the initial puzzle, and [started_at] is
-   when the game began.
+   the wall-clock time the game was created.
    RI: Let n = [Puzzles.size sudoku]. [givens], [entries] and [checked] are
    n-by-n; no cell is [Some] in both [givens] and [entries]; every [Some d]
    has [d] in 1..n; [checked.(r).(c)] only where [entries.(r).(c)] is
