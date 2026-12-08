@@ -2,26 +2,29 @@ type cell =
   | Given of int
   | Correct of int
   | Wrong of int
+  | Unchecked of int
   | Empty
 
-(* AF: [{ sudoku; givens; entries; cursor }] is a game of [sudoku] where
-   [givens.(r).(c) = Some n] means cell (r, c) is the clue [n],
-   [entries.(r).(c) = Some n] means the player typed [n] there, and [cursor]
-   is the selected (row, col), and [hints] is how many hints the player
-   has used.
-   RI: Let n = [Puzzles.size sudoku]. [givens] and [entries] are n-by-n;
-   no cell is [Some] in both; every [Some d] has [d] in 1..n; both
-   components of [cursor] are in 0..n-1; [hints >= 0].
-   has used, [mistakes] is the total number of incorrect entries, and
-   [difficulty] is the rating of the initial puzzle.
-   RI: [givens] and [entries] are 9x9; no cell is [Some] in both; every
-   [Some n] has [n] in 1..9; both components of [cursor] are in 0..8;
-   [hints >= 0] and [mistakes >= 0].
-   [entries] is never mutated after a [t] is built, so values can share it. *)
+(* AF: [{ sudoku; givens; entries; checked; cursor; ... }] is a game of
+   [sudoku] where [givens.(r).(c) = Some n] means cell (r, c) is the clue
+   [n], [entries.(r).(c) = Some n] means the player typed [n] there,
+   [checked.(r).(c)] means that entry has been checked since it was typed,
+   [cursor] is the selected (row, col), [hints] is how many hints the
+   player has used, [mistakes] is how many wrong entries checks found,
+   [difficulty] is the rating of the initial puzzle, and [started_at] is
+   when the game began.
+   RI: Let n = [Puzzles.size sudoku]. [givens], [entries] and [checked] are
+   n-by-n; no cell is [Some] in both [givens] and [entries]; every [Some d]
+   has [d] in 1..n; [checked.(r).(c)] only where [entries.(r).(c)] is
+   [Some]; both components of [cursor] are in 0..n-1; [hints >= 0] and
+   [mistakes >= 0].
+   [entries] and [checked] are never mutated after a [t] is built, so
+   values can share them. *)
 type t = {
   sudoku : Puzzles.t;
   givens : int option array array;
   entries : int option array array;
+  checked : bool array array;
   cursor : int * int;
   hints : int;
   mistakes : int;
@@ -47,6 +50,8 @@ let create sudoku =
     givens;
     entries =
       Array.make_matrix (Puzzles.size sudoku) (Puzzles.size sudoku) None;
+    checked =
+      Array.make_matrix (Puzzles.size sudoku) (Puzzles.size sudoku) false;
     cursor = (0, 0);
     hints = 0;
     mistakes = 0;
@@ -54,12 +59,19 @@ let create sudoku =
     started_at = Unix.gettimeofday ();
   }
 
-let cell g row col =
+(** [truth g row col] is what the cell at ([row], [col]) would show if
+    every entry were checked. *)
+let truth g row col =
   match (g.givens.(row).(col), g.entries.(row).(col)) with
   | Some n, _ -> Given n
   | None, Some n ->
       if Puzzles.validate n row col g.sudoku then Correct n else Wrong n
   | None, None -> Empty
+
+let cell g row col =
+  match g.entries.(row).(col) with
+  | Some n when not g.checked.(row).(col) -> Unchecked n
+  | _ -> truth g row col
 
 let cursor g = g.cursor
 let select g row col = { g with cursor = (clamp g row, clamp g col) }
@@ -68,42 +80,64 @@ let move g dr dc =
   let r, c = g.cursor in
   select g (r + dr) (c + dc)
 
-(** [set_entry g v] is [g] with the selected cell's entry replaced by [v],
-    or [g] itself if that cell is a given. *)
-let set_entry g v =
+(** [set_entry ?checked g v] is [g] with the selected cell's entry
+    replaced by [v] and marked as [checked] (default [false]), or [g]
+    itself if that cell is a given. *)
+let set_entry ?(checked = false) g v =
   let r, c = g.cursor in
   if g.givens.(r).(c) <> None then g
   else
     let entries = Array.map Array.copy g.entries in
     entries.(r).(c) <- v;
-    { g with entries }
+    let marks = Array.map Array.copy g.checked in
+    marks.(r).(c) <- checked && v <> None;
+    { g with entries; checked = marks }
 
 let enter g n =
-  if n < 1 || n > g then g
+  if n < 1 || n > size g then g
   else
-    let r, c = g.cursor in
-    if g.givens.(r).(c) <> None then g
-    else
-      let updated = set_entry g (Some n) in
-      if Puzzles.validate n r c g.sudoku then updated
-      else { updated with mistakes = g.mistakes + 1 }
+    set_entry g (Some n)
 
 let clear g = set_entry g None
 
-(** [count g p] is the number of cells of [g] whose [cell] satisfies [p]. *)
-let count g p =
+(** [newly_wrong g] is the number of unchecked entries in [g] that are
+    wrong, that is, the mistakes the next [check] will find. *)
+let newly_wrong g =
   let total = ref 0 in
   for r = 0 to size g - 1 do
     for c = 0 to size g - 1 do
-      if p (cell g r c) then incr total
+      match (cell g r c, truth g r c) with
+      | Unchecked _, Wrong _ -> incr total
+      | _ -> ()
     done
   done;
   !total
 
-let wrong_count g = count g (function Wrong _ -> true | _ -> false)
+let check g =
+  {
+    g with
+    checked = Array.map (Array.map Option.is_some) g.entries;
+    mistakes = g.mistakes + newly_wrong g;
+  }
+
+(** [count view g p] is the number of cells (r, c) of [g] where
+    [p (view g r c)]. *)
+let count view g p =
+  let total = ref 0 in
+  for r = 0 to size g - 1 do
+    for c = 0 to size g - 1 do
+      if p (view g r c) then incr total
+    done
+  done;
+  !total
+
+let wrong_count g = count cell g (function Wrong _ -> true | _ -> false)
+
+let unchecked_count g =
+  count cell g (function Unchecked _ -> true | _ -> false)
 
 let is_complete g =
-  count g (function Given _ | Correct _ -> true | _ -> false)
+  count truth g (function Given _ | Correct _ -> true | _ -> false)
   = size g * size g
 
 let hints_used g = g.hints
@@ -135,16 +169,18 @@ let score g = score_at_elapsed_seconds g (elapsed_whole_seconds g)
 let known_board g =
   Array.init (size g) (fun r ->
       Array.init (size g) (fun c ->
-          match cell g r c with
+          match truth g r c with
           | Given n | Correct n -> Some n
-          | Wrong _ | Empty -> None))
+          | Wrong _ | Unchecked _ | Empty -> None))
 
 (** [reveal_target g] is the selected cell if it is not yet correct, or
     else the first such cell in reading order. Requires: [g] is not
     complete. *)
 let reveal_target g =
   let open_cell (r, c) =
-    match cell g r c with Wrong _ | Empty -> true | Given _ | Correct _ -> false
+    match truth g r c with
+    | Wrong _ | Unchecked _ | Empty -> true
+    | Given _ | Correct _ -> false
   in
   if open_cell g.cursor then g.cursor
   else
@@ -165,5 +201,5 @@ let hint g =
             List.nth (List.nth solution r) c,
             "No simple step is left, so this cell's answer was revealed." )
     in
-    let g = set_entry (select g row col) (Some digit) in
+    let g = set_entry ~checked:true (select g row col) (Some digit) in
     ({ g with hints = g.hints + 1 }, reason)

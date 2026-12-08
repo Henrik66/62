@@ -12,8 +12,13 @@ type t
 (** What a single cell shows. *)
 type cell =
   | Given of int  (** A clue from the generated puzzle. Cannot be changed. *)
-  | Correct of int  (** Typed by the player and matches the solution. *)
-  | Wrong of int  (** Typed by the player and does not match the solution. *)
+  | Correct of int
+      (** Typed by the player, checked, and matches the solution. Cells
+          filled by [hint] also show this way. *)
+  | Wrong of int
+      (** Typed by the player, checked, and does not match the solution. *)
+  | Unchecked of int
+      (** Typed by the player and not checked since. *)
   | Empty  (** Not filled in yet. *)
 
 (** [create p] is a new game for puzzle [p] with no player entries and the
@@ -40,25 +45,38 @@ val move : t -> int -> int -> t
 
 (** [enter g n] is [g] with [n] typed into the selected cell. It is [g]
     unchanged if the selected cell is a given or [n] is not in
-    1..[size g]. *)
+    1..[size g]. The new entry shows as [Unchecked] until [check]. *)
 val enter : t -> int -> t
 
 (** [clear g] is [g] with the player's entry in the selected cell removed.
     It is [g] unchanged if the selected cell is a given. *)
 val clear : t -> t
 
+(** [check g] is [g] with every player entry checked, so each one shows
+    as [Correct] or [Wrong] until it is changed. Entering a digit or
+    clearing a cell makes that cell unchecked again. Each unchecked entry
+    that turns out [Wrong] adds one to [mistakes]. *)
+val check : t -> t
+
 (** [wrong_count g] is the number of cells currently showing [Wrong]. *)
 val wrong_count : t -> int
 
-(** [mistakes g] is the cumulative number of incorrect entries made in [g].
-    Correcting or clearing an entry does not reduce this count. *)
+(** [unchecked_count g] is the number of cells currently showing
+    [Unchecked]. *)
+val unchecked_count : t -> int
+
+(** [mistakes g] is the total number of wrong entries found by [check]
+    in [g]. A wrong entry counts once, when it is first checked; wrong
+    entries never checked do not count. Correcting or clearing an entry
+    does not reduce this count. *)
 val mistakes : t -> int
 
 (** [difficulty g] is the initial puzzle's graded difficulty. *)
 val difficulty : t -> AlternateSolver.difficulty
 
-(** [is_complete g] is [true] if every cell is [Given] or [Correct], that
-    is, the player has solved the puzzle. *)
+(** [is_complete g] is [true] if every cell is a given or holds the
+    correct digit, that is, the player has solved the puzzle. Entries do
+    not need to be checked first. *)
 val is_complete : t -> bool
 
 (** [hint g] is [(g', reason)], where [g'] is [g] with one more cell filled
