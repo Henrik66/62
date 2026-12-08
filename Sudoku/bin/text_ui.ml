@@ -1,5 +1,6 @@
-(** Line-based terminal mode: type "row col val" to make a move and
-    "check" to see which entries are wrong. Used with
+(** Line-based terminal mode: type "row col val" to make a move, "check"
+    to see which entries are wrong, and "leaderboard" to see saved scores.
+    Solving the puzzle asks for a name to save the score under. Used with
     [--text] or when the terminal is not interactive. Originally written by
     Sabrina as the first playable version of the game. *)
 
@@ -83,18 +84,65 @@ let check game =
   | k -> Printf.printf "Checked: %d wrong entries, marked *like this*.\n" k);
   g
 
+(** [say s] prints [s] right away. Everything here prints through stdout
+    directly, so output from [print_*] and prompts stays in order. *)
+let say s =
+  print_string s;
+  flush stdout;
+  Lwt.return_unit
+
+(** [print_leaderboard ?highlight ()] prints the saved scores, marking
+    [highlight]'s row with [>]. *)
+let print_leaderboard ?highlight () =
+  (match Scores.load () with
+  | Error why -> print_endline ("Could not read the leaderboard: " ^ why)
+  | Ok [] -> print_endline "No scores yet. Solve a puzzle to get on the board."
+  | Ok entries ->
+      List.iter
+        (fun (line, mine) -> print_endline ((if mine then ">" else " ") ^ line))
+        (Scores.table ?highlight entries));
+  print_endline ("Saved in " ^ Scores.location ());
+  flush stdout
+
+(** [save_score game] asks for a name until finished [game] is saved or
+    the player enters a blank line (or input ends), then prints the
+    leaderboard if it was saved. *)
+let rec save_score game =
+  let* () =
+    say "Your name for the leaderboard (blank to skip): "
+  in
+  let* line = Lwt_io.read_line_opt Lwt_io.stdin in
+  match Option.map String.trim line with
+  | None | Some "" -> say "Score not saved.\n"
+  | Some name -> (
+      match Scores.save ~player_name:name game with
+      | Ok entry ->
+          print_newline ();
+          print_leaderboard ~highlight:entry ();
+          Lwt.return_unit
+      | Error why ->
+          print_endline why;
+          flush stdout;
+          save_score game)
+
 let rec game_loop sudoku game =
   render game;
-  if Game.is_complete game then Lwt_io.printl "Solved!"
+  if Game.is_complete game then (
+    Printf.printf "Solved! Score: %d\n%!" (Game.score game);
+    save_score game)
   else
     let* () =
-      Lwt_io.print
-        "\nEnter move (row col val, val 0 clears) or 'check', 'solution', 'quit': "
+      say
+        "\nEnter move (row col val, val 0 clears) or 'check', 'leaderboard', \
+         'solution', 'quit': "
     in
     let* line_opt = Lwt_io.read_line_opt Lwt_io.stdin in
     match Option.map String.trim line_opt with
-    | None | Some "quit" -> Lwt_io.printl "Goodbye!"
+    | None | Some "quit" -> say "Goodbye!\n"
     | Some "check" -> game_loop sudoku (check game)
+    | Some "leaderboard" ->
+        print_leaderboard ();
+        game_loop sudoku game
     | Some "solution" ->
         see_solution sudoku;
         game_loop sudoku game

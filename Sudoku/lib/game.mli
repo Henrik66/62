@@ -91,7 +91,8 @@ val hint : t -> t * string
 val hints_used : t -> int
 
 (** [elapsed_seconds g] is the elapsed wall-clock time in seconds since
-    [g] was created. *)
+    [g] was created. The clock stops when the puzzle is solved, so a
+    solved game keeps the time it was solved in. *)
 val elapsed_seconds : t -> float
 
 (** [elapsed_whole_seconds g] is elapsed time, rounded down to whole

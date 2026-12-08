@@ -11,13 +11,15 @@ type cell =
    [checked.(r).(c)] means that entry has been checked since it was typed,
    [cursor] is the selected (row, col), [hints] is how many hints the
    player has used, [mistakes] is how many wrong entries checks found,
-   [difficulty] is the rating of the initial puzzle, and [started_at] is
-   the wall-clock time the game was created.
+   [difficulty] is the rating of the initial puzzle, [started_at] is
+   the wall-clock time the game was created, and [finished_at] is
+   [Some t] if the board is solved, where [t] is when it was solved.
    RI: Let n = [Puzzles.size sudoku]. [givens], [entries] and [checked] are
    n-by-n; no cell is [Some] in both [givens] and [entries]; every [Some d]
    has [d] in 1..n; [checked.(r).(c)] only where [entries.(r).(c)] is
    [Some]; both components of [cursor] are in 0..n-1; [hints >= 0] and
-   [mistakes >= 0].
+   [mistakes >= 0]; [finished_at <> None] exactly when every cell is a
+   given or holds the correct digit.
    [entries] and [checked] are never mutated after a [t] is built, so
    values can share them. *)
 type t = {
@@ -30,6 +32,7 @@ type t = {
   mistakes : int;
   difficulty : AlternateSolver.difficulty;
   started_at : float;
+  finished_at : float option;
 }
 
 (** [size g] is the side length of [g]'s board (4, 6, or 9). *)
@@ -57,6 +60,7 @@ let create sudoku =
     mistakes = 0;
     difficulty;
     started_at = Unix.gettimeofday ();
+    finished_at = None;
   }
 
 (** [truth g row col] is what the cell at ([row], [col]) would show if
@@ -80,6 +84,17 @@ let move g dr dc =
   let r, c = g.cursor in
   select g (r + dr) (c + dc)
 
+(** [solved g] is [true] if every cell of [g] is a given or holds the
+    correct digit, checked or not. *)
+let solved g =
+  let n = size g in
+  List.for_all
+    (fun i ->
+      match truth g (i / n) (i mod n) with
+      | Given _ | Correct _ -> true
+      | Wrong _ | Unchecked _ | Empty -> false)
+    (List.init (n * n) Fun.id)
+
 (** [set_entry ?checked g v] is [g] with the selected cell's entry
     replaced by [v] and marked as [checked] (default [false]), or [g]
     itself if that cell is a given. *)
@@ -91,7 +106,15 @@ let set_entry ?(checked = false) g v =
     entries.(r).(c) <- v;
     let marks = Array.map Array.copy g.checked in
     marks.(r).(c) <- checked && v <> None;
-    { g with entries; checked = marks }
+    let g' = { g with entries; checked = marks } in
+    let finished_at =
+      if not (solved g') then None
+      else
+        match g.finished_at with
+        | Some t -> Some t
+        | None -> Some (Unix.gettimeofday ())
+    in
+    { g' with finished_at }
 
 let enter g n =
   if n < 1 || n > size g then g
@@ -136,14 +159,13 @@ let wrong_count g = count cell g (function Wrong _ -> true | _ -> false)
 let unchecked_count g =
   count cell g (function Unchecked _ -> true | _ -> false)
 
-let is_complete g =
-  count truth g (function Given _ | Correct _ -> true | _ -> false)
-  = size g * size g
+let is_complete g = g.finished_at <> None
 
 let hints_used g = g.hints
 let mistakes g = g.mistakes
 let difficulty g = g.difficulty
-let elapsed_seconds g = Unix.gettimeofday () -. g.started_at
+let elapsed_seconds g =
+  Option.value g.finished_at ~default:(Unix.gettimeofday ()) -. g.started_at
 let elapsed_whole_seconds g = max 0 (int_of_float (elapsed_seconds g))
 
 let score_at_elapsed_seconds g elapsed_seconds =
