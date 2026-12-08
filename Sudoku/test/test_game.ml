@@ -106,6 +106,28 @@ let tests =
           assert_equal (Game.cell g r c) (Game.cell checked r c)
         done
       done );
+    ( "the clock stops when the puzzle is solved" >:: fun _ ->
+      let solved =
+        List.fold_left
+          (fun g (r, c) -> Game.enter (Game.select g r c) solution.(r).(c))
+          (Game.create sudoku) empty_cells
+      in
+      let at_solve = Game.elapsed_seconds solved in
+      Unix.sleepf 0.05;
+      assert_equal at_solve (Game.elapsed_seconds solved);
+      assert_equal (Game.score solved) (Game.score solved) );
+    ( "breaking a solved board restarts the clock" >:: fun _ ->
+      let solved =
+        List.fold_left
+          (fun g (r, c) -> Game.enter (Game.select g r c) solution.(r).(c))
+          (Game.create sudoku) empty_cells
+      in
+      let broken = Game.enter (Game.select solved (fst empty_rc) (snd empty_rc))
+          (wrong_value empty_rc) in
+      assert_bool "not complete" (not (Game.is_complete broken));
+      let before = Game.elapsed_seconds broken in
+      Unix.sleepf 0.02;
+      assert_bool "running" (Game.elapsed_seconds broken > before) );
     ( "solved without checking" >:: fun _ ->
       let solved =
         List.fold_left

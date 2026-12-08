@@ -1,6 +1,8 @@
 (** Interactive full-screen terminal UI built on lambda-term. The player
     selects a cell with the mouse or the arrow keys and types a digit.
-    Entries are not marked right or wrong until the player presses c. All
+    Entries are not marked right or wrong until the player presses c.
+    Solving the puzzle asks for a name to save the score under, and b shows
+    the saved scores. All
     game rules live in [Sudoku.Game]; this module only draws and reads
     input. *)
 
@@ -89,17 +91,29 @@ let draw_cell ctx game r c =
   in
   LTerm_draw.draw_string ctx (cell_y n r) (cell_x n c) ~style (zs text)
 
+(** What the screen is for right now. *)
+type mode =
+  | Playing  (** The board, taking moves. *)
+  | Naming of string
+      (** The puzzle was just solved and the player is typing the name
+          (so far) to save the score under. *)
+  | Scores of (Sudoku.Leaderboard.entry list, string) result
+      (** The saved scores, or why they could not be read. *)
+
 (** Everything on screen: the game, its difficulty, the level the next
     new game will use, and a one-line message (a hint's reason or a
     prompt). [confirm_new] is [true] after one press of n while a game is
     in progress, so a second press is needed before that game is thrown
-    away. *)
+    away. [saved] is the leaderboard entry for this game once it is saved,
+    so the scores screen can highlight it. *)
 type state = {
   game : Game.t;
   difficulty : string;
   next_level : Puzzles.level;
   message : string option;
   confirm_new : bool;
+  mode : mode;
+  saved : Sudoku.Leaderboard.entry option;
 }
 
 (** [level_label l] is like ["Medium (9x9)"]. *)
@@ -131,6 +145,8 @@ let new_state sudoku =
     next_level = Puzzles.level sudoku;
     message = None;
     confirm_new = false;
+    mode = Playing;
+    saved = None;
   }
 
 (** [next_in_cycle l] is the level after [l], wrapping from the hardest
@@ -156,19 +172,27 @@ let draw_status ctx st =
        (Printf.sprintf "Click or arrows: select   1-%d: enter   0/Backspace: clear"
           (Game.size game)));
   LTerm_draw.draw_string ctx (y + 1) left ~style:dim_style
-    (zs "c: check   h: hint   l: change level   n: new game   q: quit");
+    (zs "c: check   h: hint   b: leaderboard   l: change level   n: new game   q: quit");
   LTerm_draw.draw_string ctx (y + 2) left ~style:dim_style
     (zs ("Next game: " ^ level_label st.next_level));
   (match st.message with
   | Some msg -> LTerm_draw.draw_string ctx (y + 5) left (zs msg)
   | None -> ());
   let y = y + 4 in
-  if Game.is_complete game then
+  if Game.is_complete game then (
     LTerm_draw.draw_string ctx y left ~style:win_style
       (zs
-         (Printf.sprintf "Solved! %s puzzle, %s used. Press n for a new game or q to quit."
+         (Printf.sprintf "Solved! %s puzzle, %s used, score %d."
             st.difficulty
-            (hints_text (Game.hints_used game))))
+            (hints_text (Game.hints_used game))
+            (Game.score game)));
+    match st.mode with
+    | Naming name ->
+        LTerm_draw.draw_string ctx (y + 2) left
+          (zs ("Your name for the leaderboard: " ^ name ^ "_"));
+        LTerm_draw.draw_string ctx (y + 3) left ~style:dim_style
+          (zs "Enter: save   Esc: skip")
+    | Playing | Scores _ -> ())
   else
     match Game.wrong_count game with
     | 0 -> ()
@@ -179,10 +203,47 @@ let draw_status ctx st =
         in
         LTerm_draw.draw_string ctx y left ~style:wrong_style (zs msg)
 
+(** [draw_scores ctx st scores] draws the leaderboard screen, with this
+    game's saved entry (if any) highlighted. *)
+let draw_scores ctx st scores =
+  LTerm_draw.draw_string ctx 0 left ~style:given_style (zs "Leaderboard");
+  let y = top in
+  let after =
+    match scores with
+    | Error why ->
+        LTerm_draw.draw_string ctx y left ~style:wrong_style
+          (zs ("Could not read the leaderboard: " ^ why));
+        y + 2
+    | Ok [] ->
+        LTerm_draw.draw_string ctx y left
+          (zs "No scores yet. Solve a puzzle to get on the board.");
+        y + 2
+    | Ok entries ->
+        let lines = Scores.table ?highlight:st.saved entries in
+        List.iteri
+          (fun i (line, mine) ->
+            let style =
+              if i = 0 then dim_style else if mine then win_style else plain
+            in
+            LTerm_draw.draw_string ctx (y + i) left ~style (zs line))
+          lines;
+        y + List.length lines + 1
+  in
+  (match st.message with
+  | Some msg -> LTerm_draw.draw_string ctx after left (zs msg)
+  | None -> ());
+  LTerm_draw.draw_string ctx (after + 2) left ~style:dim_style
+    (zs ("Saved in " ^ Scores.location ()));
+  LTerm_draw.draw_string ctx (after + 3) left ~style:dim_style
+    (zs "Press any key to go back.")
+
 let draw st ui matrix =
   let game = st.game in
   let ctx = LTerm_draw.context matrix (LTerm_ui.size ui) in
   LTerm_draw.clear ctx;
+  match st.mode with
+  | Scores scores -> draw_scores ctx st scores
+  | Playing | Naming _ ->
   LTerm_draw.draw_string ctx 0 left ~style:given_style (zs "Sudoku");
   LTerm_draw.draw_string ctx 0 (left + 9)
     (zs
@@ -197,11 +258,55 @@ let draw st ui matrix =
   done;
   draw_status ctx st
 
-(** [handle st ev] is [Some st'] where [st'] is the screen state after event
-    [ev], or [None] if [ev] means the player wants to quit. Any action
-    other than c, h, l or n clears the message and cancels a pending new
-    game. *)
-let handle st ev =
+(** [handle_naming st name ev] is the state after [ev] while the player is
+    typing [name] to save a solved game. Enter saves and shows the
+    leaderboard; Esc skips saving. *)
+let handle_naming st name ev =
+  let naming name = Some { st with mode = Naming name; message = None } in
+  match ev with
+  | LTerm_event.Key k -> (
+      match LTerm_key.code k with
+      | LTerm_key.Escape ->
+          Some
+            {
+              st with
+              mode = Playing;
+              message =
+                Some "Score not saved. n: new game   b: leaderboard   q: quit";
+            }
+      | LTerm_key.Enter -> (
+          match Scores.save ~player_name:name st.game with
+          | Ok entry ->
+              Some
+                {
+                  st with
+                  mode = Scores (Scores.load ());
+                  saved = Some entry;
+                  message = Some "Saved! Press n afterwards for a new game.";
+                }
+          | Error why -> Some { st with message = Some why })
+      | LTerm_key.Backspace ->
+          let z = Zed_string.of_utf8 name in
+          let len = Zed_string.length z in
+          if len = 0 then Some st
+          else naming (Zed_string.to_utf8 (Zed_string.sub ~pos:0 ~len:(len - 1) z))
+      | LTerm_key.Char u ->
+          if
+            Zed_string.length (Zed_string.of_utf8 name) >= Scores.max_name
+            || Uchar.to_int u < 0x20
+          then Some st
+          else
+            let buf = Buffer.create 4 in
+            Buffer.add_utf_8_uchar buf u;
+            naming (name ^ Buffer.contents buf)
+      | _ -> Some st)
+  | _ -> Some st
+
+(** [handle_playing st ev] is [Some st'] where [st'] is the screen state
+    after event [ev] on the board, or [None] if [ev] means the player wants
+    to quit. Any action other than b, c, h, l or n clears the message and
+    cancels a pending new game. *)
+let handle_playing st ev =
   let game = st.game in
   let play g = Some { st with game = g; message = None; confirm_new = false } in
   match ev with
@@ -216,6 +321,15 @@ let handle st ev =
       | LTerm_key.Char u -> (
           match Uchar.to_int u with
           | 0x71 | 0x51 -> None (* q or Q *)
+          | 0x62 | 0x42 ->
+              (* b or B: show the leaderboard *)
+              Some
+                {
+                  st with
+                  mode = Scores (Scores.load ());
+                  message = None;
+                  confirm_new = false;
+                }
           | 0x63 | 0x43 ->
               (* c or C: mark every entry right or wrong *)
               let g = Game.check game in
@@ -271,6 +385,23 @@ let handle st ev =
       | Some (r, c) -> play (Game.select game r c)
       | None -> Some st)
   | _ -> Some st
+
+(** [handle st ev] is [Some st'] where [st'] is the screen state after
+    event [ev], or [None] if the player wants to quit. Solving the puzzle
+    on the board moves to asking for a name; any key on the leaderboard
+    goes back to the board. *)
+let handle st ev =
+  match st.mode with
+  | Naming name -> handle_naming st name ev
+  | Scores _ -> (
+      match ev with
+      | LTerm_event.Key _ -> Some { st with mode = Playing; message = None }
+      | _ -> Some st)
+  | Playing -> (
+      match handle_playing st ev with
+      | Some st' when Game.is_complete st'.game && not (Game.is_complete st.game) ->
+          Some { st' with mode = Naming "" }
+      | result -> result)
 
 let rec loop ui state =
   let* ev = LTerm_ui.wait ui in
