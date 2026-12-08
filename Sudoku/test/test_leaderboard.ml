@@ -17,7 +17,7 @@ let solve_with mistake =
   let g =
     if mistake then
       let r, c = empty_rc in
-      Game.enter (Game.select g r c) (wrong_value empty_rc)
+      Game.check (Game.enter (Game.select g r c) (wrong_value empty_rc))
     else g
   in
   List.fold_left

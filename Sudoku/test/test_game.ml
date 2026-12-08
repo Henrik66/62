@@ -48,7 +48,7 @@ let tests =
       assert_bool "timer starts at zero or later" (before >= 0.);
       assert_bool "timer keeps running after an update" (after > before) );
     ( "score uses difficulty, whole seconds, and mistake penalty" >:: fun _ ->
-      let g = Game.enter (at empty_rc) (wrong_value empty_rc) in
+      let g = Game.check (Game.enter (at empty_rc) (wrong_value empty_rc)) in
       let base, target, penalty =
         match Game.difficulty g with
         | AlternateSolver.Easy -> (100, 180, 15)
@@ -82,26 +82,69 @@ let tests =
       let before = Game.cell g r c in
       assert_equal before (Game.cell (Game.enter g (wrong_value given_rc)) r c);
       assert_equal before (Game.cell (Game.clear g) r c) );
+    ( "entries are unchecked until check" >:: fun _ ->
+      let r, c = empty_rc in
+      let right = Game.enter (at empty_rc) solution.(r).(c) in
+      assert_equal (Game.Unchecked solution.(r).(c)) (Game.cell right r c);
+      let v = wrong_value empty_rc in
+      let wrong = Game.enter (at empty_rc) v in
+      assert_equal (Game.Unchecked v) (Game.cell wrong r c);
+      assert_equal 0 (Game.wrong_count wrong);
+      assert_equal 1 (Game.unchecked_count wrong) );
+    ( "editing a checked cell unchecks it" >:: fun _ ->
+      let r, c = empty_rc in
+      let g = Game.check (Game.enter (at empty_rc) (wrong_value empty_rc)) in
+      let g = Game.enter g solution.(r).(c) in
+      assert_equal (Game.Unchecked solution.(r).(c)) (Game.cell g r c);
+      assert_equal 0 (Game.wrong_count g);
+      assert_equal Game.Empty (Game.cell (Game.clear g) r c) );
+    ( "check leaves givens and empty cells alone" >:: fun _ ->
+      let g = Game.create sudoku in
+      let checked = Game.check g in
+      for r = 0 to 8 do
+        for c = 0 to 8 do
+          assert_equal (Game.cell g r c) (Game.cell checked r c)
+        done
+      done );
+    ( "solved without checking" >:: fun _ ->
+      let solved =
+        List.fold_left
+          (fun g (r, c) -> Game.enter (Game.select g r c) solution.(r).(c))
+          (Game.create sudoku) empty_cells
+      in
+      assert_bool "complete" (Game.is_complete solved) );
     ( "correct entry" >:: fun _ ->
       let r, c = empty_rc in
-      let g = Game.enter (at empty_rc) solution.(r).(c) in
+      let g = Game.check (Game.enter (at empty_rc) solution.(r).(c)) in
       assert_equal (Game.Correct solution.(r).(c)) (Game.cell g r c);
       assert_equal 0 (Game.wrong_count g) );
     ( "wrong entry" >:: fun _ ->
       let r, c = empty_rc in
       let v = wrong_value empty_rc in
-      let g = Game.enter (at empty_rc) v in
+      let g = Game.check (Game.enter (at empty_rc) v) in
       assert_equal (Game.Wrong v) (Game.cell g r c);
       assert_equal 1 (Game.wrong_count g) );
     ( "mistakes accumulate independently of current wrong cells" >:: fun _ ->
       let r, c = empty_rc in
-      let g = Game.enter (at empty_rc) (wrong_value empty_rc) in
+      let g = Game.check (Game.enter (at empty_rc) (wrong_value empty_rc)) in
       assert_equal 1 (Game.mistakes g);
       let cleared = Game.clear g in
       assert_equal 0 (Game.wrong_count cleared);
       assert_equal 1 (Game.mistakes cleared);
       let corrected = Game.enter cleared solution.(r).(c) in
       assert_equal 1 (Game.mistakes corrected) );
+    ( "wrong entries count as mistakes only when checked" >:: fun _ ->
+      let g = Game.enter (at empty_rc) (wrong_value empty_rc) in
+      assert_equal 0 (Game.mistakes g);
+      let g = Game.check g in
+      assert_equal 1 (Game.mistakes g);
+      assert_equal 1 (Game.mistakes (Game.check g)) );
+    ( "a different wrong digit counts again when checked" >:: fun _ ->
+      let r, c = empty_rc in
+      let other = (solution.(r).(c) + 1) mod 9 + 1 in
+      let g = Game.check (Game.enter (at empty_rc) (wrong_value empty_rc)) in
+      let g = Game.check (Game.enter g other) in
+      assert_equal 2 (Game.mistakes g) );
     ( "correct or invalid entries do not count as mistakes" >:: fun _ ->
       let r, c = empty_rc in
       let g = at empty_rc in

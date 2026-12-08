@@ -34,15 +34,15 @@ let fill s g =
     g (blanks s)
 
 (** [play level] is [(s, g)], where [s] is a new puzzle at [level] and [g] is a
-    finished game of [s] in which the player first types one wrong digit, then
-    asks for one hint, then fills in every remaining cell. *)
+    finished game of [s] in which the player first types one wrong digit and
+    checks, then asks for one hint, then fills in every remaining cell. *)
 let play level =
   let s = Puzzles.generate ~level () in
   let sol = solution s in
   let n = Array.length sol in
   let r, c = List.hd (blanks s) in
   let wrong = (sol.(r).(c) mod n) + 1 in
-  let g = Game.enter (Game.select (Game.create s) r c) wrong in
+  let g = Game.check (Game.enter (Game.select (Game.create s) r c) wrong) in
   let g, _ = Game.hint g in
   (s, fill s g)
 

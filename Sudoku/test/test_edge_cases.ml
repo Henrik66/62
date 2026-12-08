@@ -73,16 +73,18 @@ let game_tests =
   [
     ( "typing a wrong digit over a correct one counts a mistake" >:: fun _ ->
       let r, c = blank in
-      let g = Game.enter (Game.enter (at blank) (answer blank)) (wrong blank) in
+      let g = Game.check (Game.enter (at blank) (answer blank)) in
+      let g = Game.check (Game.enter g (wrong blank)) in
       assert_equal (Game.Wrong (wrong blank)) (Game.cell g r c);
       assert_equal ~printer:string_of_int 1 (Game.mistakes g) );
     ( "each incorrect entry counts, even the same digit twice" >:: fun _ ->
-      let g = Game.enter (Game.enter (at blank) (wrong blank)) (wrong blank) in
+      let g = Game.check (Game.enter (at blank) (wrong blank)) in
+      let g = Game.check (Game.enter g (wrong blank)) in
       assert_equal ~printer:string_of_int 2 (Game.mistakes g);
       assert_equal ~printer:string_of_int 1 (Game.wrong_count g) );
     ( "typing on a given is not a mistake" >:: fun _ ->
       assert_equal ~printer:string_of_int 0
-        (Game.mistakes (Game.enter (at given) (wrong given))) );
+        (Game.mistakes (Game.check (Game.enter (at given) (wrong given)))) );
     ( "clearing an empty cell changes nothing" >:: fun _ ->
       let r, c = blank in
       let g = Game.clear (at blank) in
@@ -92,7 +94,7 @@ let game_tests =
       let rec finish g =
         if Game.is_complete g then g else finish (fst (Game.hint g))
       in
-      let g = finish (Game.enter (at blank) (wrong blank)) in
+      let g = finish (Game.check (Game.enter (at blank) (wrong blank))) in
       assert_equal ~printer:string_of_int 1 (Game.mistakes g) );
     ( "elapsed_whole_seconds is elapsed_seconds rounded down" >:: fun _ ->
       let g = Game.create sudoku in
@@ -114,7 +116,7 @@ let game_tests =
       let score_with k =
         let g = ref (at blank) in
         for _ = 1 to k do
-          g := Game.enter !g (wrong blank)
+          g := Game.check (Game.enter !g (wrong blank))
         done;
         Game.score_at_elapsed_seconds !g 0
       in

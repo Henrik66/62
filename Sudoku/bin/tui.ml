@@ -1,5 +1,6 @@
 (** Interactive full-screen terminal UI built on lambda-term. The player
-    selects a cell with the mouse or the arrow keys and types a digit. All
+    selects a cell with the mouse or the arrow keys and types a digit.
+    Entries are not marked right or wrong until the player presses c. All
     game rules live in [Sudoku.Game]; this module only draws and reads
     input. *)
 
@@ -51,6 +52,7 @@ let zs = Zed_string.of_utf8
 let plain = LTerm_style.none
 let given_style = { plain with bold = Some true }
 let correct_style = { plain with foreground = Some LTerm_style.lblue }
+let unchecked_style = { plain with foreground = Some LTerm_style.white }
 let wrong_style = { plain with foreground = Some LTerm_style.lred; bold = Some true }
 let dim_style = { plain with foreground = Some LTerm_style.lblack }
 let win_style = { plain with foreground = Some LTerm_style.lgreen; bold = Some true }
@@ -78,6 +80,7 @@ let draw_cell ctx game r c =
     | Game.Given n -> (Printf.sprintf " %d " n, given_style)
     | Game.Correct n -> (Printf.sprintf " %d " n, correct_style)
     | Game.Wrong n -> (Printf.sprintf " %d " n, wrong_style)
+    | Game.Unchecked n -> (Printf.sprintf " %d " n, unchecked_style)
     | Game.Empty -> (" . ", dim_style)
   in
   let style =
@@ -153,7 +156,7 @@ let draw_status ctx st =
        (Printf.sprintf "Click or arrows: select   1-%d: enter   0/Backspace: clear"
           (Game.size game)));
   LTerm_draw.draw_string ctx (y + 1) left ~style:dim_style
-    (zs "h: hint   l: change level   n: new game   q: quit");
+    (zs "c: check   h: hint   l: change level   n: new game   q: quit");
   LTerm_draw.draw_string ctx (y + 2) left ~style:dim_style
     (zs ("Next game: " ^ level_label st.next_level));
   (match st.message with
@@ -196,7 +199,8 @@ let draw st ui matrix =
 
 (** [handle st ev] is [Some st'] where [st'] is the screen state after event
     [ev], or [None] if [ev] means the player wants to quit. Any action
-    other than h or n clears the message and cancels a pending new game. *)
+    other than c, h, l or n clears the message and cancels a pending new
+    game. *)
 let handle st ev =
   let game = st.game in
   let play g = Some { st with game = g; message = None; confirm_new = false } in
@@ -212,6 +216,17 @@ let handle st ev =
       | LTerm_key.Char u -> (
           match Uchar.to_int u with
           | 0x71 | 0x51 -> None (* q or Q *)
+          | 0x63 | 0x43 ->
+              (* c or C: mark every entry right or wrong *)
+              let g = Game.check game in
+              let message =
+                if Game.wrong_count g > 0 then None
+                  (* the status line already counts the red cells *)
+                else if Game.unchecked_count game = 0 then
+                  Some "Nothing new to check."
+                else Some "Checked: everything entered so far is correct."
+              in
+              Some { st with game = g; message; confirm_new = false }
           | 0x68 | 0x48 ->
               (* h or H *)
               let g, reason = Game.hint game in
